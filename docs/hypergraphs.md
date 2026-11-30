@@ -128,10 +128,9 @@ through its callback API; that is a separate vertex-to-incident-hyperedge memory
 representation, not this `.hg` file layout. No transpose or reverse incidence
 structure is needed for `.hg` output.
 
-The writer supports shared-file output and external-memory buffering. Per-rank
-output uses local hyperedge/pin counts and the global vertex domain; select
-`--output-header always` for self-contained files. As with native hMetis output,
-vertex-weighted per-rank output with multiple ranks is rejected.
+The writer produces one shared `.hg` file in both in-memory and external-memory
+mode. Selecting `--distributed-output` with Zoltan output is an error. Zoltan's
+parallel input mode reads separate portions of that same shared file.
 The reference `.hg` reader stores counts/vertex IDs in `int`, so output exceeding
 `INT_MAX` vertices or pins, or `INT_MAX - 1` hyperedges, is rejected. It reads weights as `float`,
 so consumers may round large integer weights even though the file preserves the

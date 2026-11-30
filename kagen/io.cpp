@@ -151,6 +151,9 @@ void ValidateOutputFormats(const OutputGraphConfig& config, const GraphType type
             }
             throw IOError(error.str());
         }
+        if (format == FileFormat::ZOLTAN) {
+            ZoltanWriter::ValidateOutputConfig(config);
+        }
     }
 }
 

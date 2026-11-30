@@ -489,41 +489,38 @@ TEST_F(HmetisIOTest, ZoltanExplicitBaseHandlesZeroAndOneVertex) {
     EXPECT_EQ(ReadText(output), "1 1 1 1 3\n7 1\n3\n");
 }
 
-TEST_F(HmetisIOTest, ZoltanDistributedFilesUseLocalCountsAndGlobalVertexDomain) {
-    auto              graph = Distributed(Put(Tiny(1)));
+TEST_F(HmetisIOTest, ZoltanRejectsDistributedWriterConstruction) {
     OutputGraphConfig config;
     config.distributed = true;
-    config.header      = OutputHeader::ALWAYS;
-    const auto output  = (directory / "part.hg").string();
-    for (int repetition = 0; repetition < 2; ++repetition) {
-        Write(graph, output, config, FileFormat::ZOLTAN);
-        std::istringstream in(ReadText(output + "." + std::to_string(rank)));
-        SInt               n, m, pins;
-        std::string        format;
-        ASSERT_TRUE(in >> n >> m >> pins >> format);
-        EXPECT_EQ(n, 7);
-        EXPECT_EQ(m, graph.NumberOfLocalHyperedges());
-        EXPECT_EQ(pins, graph.NumberOfLocalPins());
-        EXPECT_EQ(format, "01");
-        for (SInt e = 0; e < m; ++e) {
-            SSInt weight;
-            ASSERT_TRUE(in >> weight);
-            EXPECT_EQ(weight, graph.hyperedge_weights[e]);
-            for (SInt p = graph.hyperedge_offsets[e]; p < graph.hyperedge_offsets[e + 1]; ++p) {
-                SInt pin;
-                ASSERT_TRUE(in >> pin);
-                EXPECT_EQ(pin, graph.hyperedge_pins[p] + 1);
-            }
-        }
-        std::string extra;
-        EXPECT_FALSE(in >> extra);
+    const auto& factory = GetGraphFormatFactory(FileFormat::ZOLTAN);
+    for (const int format: {0, 1, 10, 11}) {
+        const auto graph = Distributed(Put(Tiny(format)));
+        const GraphInfo info(graph, MPI_COMM_WORLD);
+        EXPECT_THROW(factory->CreateHypergraphWriter(config, graph, info, rank, size), IOError);
     }
-    if (size > 1) {
-        auto      weighted = Distributed(Put(Tiny(11)));
-        GraphInfo info(weighted, MPI_COMM_WORLD);
-        EXPECT_THROW(
-            GetGraphFormatFactory(FileFormat::ZOLTAN)->CreateHypergraphWriter(config, weighted, info, rank, size), IOError);
-    }
+}
+
+TEST_F(HmetisIOTest, ZoltanRejectsDistributedOutputBeforeCreatingFiles) {
+    PGeneratorConfig config;
+    config.generator = GeneratorType::FILE;
+    config.quiet = true;
+    config.n = 7;
+    config.external.num_chunks = 4;
+    config.external.tmp_directory = directory.string();
+    config.input_graph.filename = Put(Tiny(0));
+    config.input_graph.format = FileFormat::HMETIS;
+    config.output_graph.filename = (directory / "out").string();
+    config.output_graph.extension = true;
+    config.output_graph.distributed = true;
+    config.output_graph.formats = {FileFormat::HMETIS, FileFormat::ZOLTAN};
+
+    const auto existing = Put("keep me\n", "out.hmetis.0");
+    EXPECT_THROW(GenerateInMemoryToDisk(config, MPI_COMM_WORLD), IOError);
+    EXPECT_THROW(GenerateExternalMemoryToDisk(config, MPI_COMM_WORLD), IOError);
+    EXPECT_EQ(ReadText(existing), "keep me\n");
+    EXPECT_FALSE(std::filesystem::exists(config.output_graph.filename + ".hmetis"));
+    EXPECT_FALSE(std::filesystem::exists(config.output_graph.filename + ".hg"));
+    EXPECT_FALSE(std::filesystem::exists(config.output_graph.filename + ".hg." + std::to_string(rank)));
 }
 
 TEST_F(HmetisIOTest, ZoltanExternalBuffersPreserveGlobalPinCountAndWeights) {

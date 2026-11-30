@@ -8,6 +8,8 @@ class ZoltanWriter : public HmetisHypergraphWriter {
 public:
     ZoltanWriter(const OutputGraphConfig& config, const Hypergraph& graph, GraphInfo info, PEID rank, PEID size);
 
+    static void ValidateOutputConfig(const OutputGraphConfig& config);
+
 protected:
     void WriteHeader(const std::string& filename) final;
 };
