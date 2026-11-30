@@ -570,6 +570,10 @@ void GenerateExternalMemoryToDisk(PGeneratorConfig config, MPI_Comm comm) {
         ValidateHypergraphOutputFormats(config.output_graph);
     }
 
+
+    if (config.is_hypergraph && config.validate_simple_graph) {
+        throw ConfigurationError("hypergraph validation requires in-memory generation");
+    }
     PEID rank, size;
     MPI_Comm_rank(comm, &rank);
     MPI_Comm_size(comm, &size);

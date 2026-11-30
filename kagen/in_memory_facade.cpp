@@ -170,16 +170,20 @@ GeneratedInstance GenerateInMemory(
     MPI_Reduce(&local_peak_rss_kib, &sum_peak_rss_kib, 1, MPI_LONG, MPI_SUM, ROOT, comm);
 
     // Validation
-    if (config.validate_simple_graph && !is_hypergraph) {
+    if (config.validate_simple_graph) {
         if (output_info) {
-            std::cout << "Validating graph ... " << std::flush;
+            std::cout << "Validating " << (is_hypergraph ? "hypergraph" : "graph") << " ... " << std::flush;
         }
 
-        bool success = ValidateGraph(std::get<Graph>(instance), config.self_loops, config.directed, false, comm);
-        MPI_Allreduce(MPI_IN_PLACE, &success, 1, MPI_C_BOOL, MPI_LOR, comm);
+        // Distinct geometric centers may legitimately induce identical pin sets.
+        const bool allow_multi_edges = config.allow_duplicates || config.generator == GeneratorType::HRGG_2D
+                                       || config.generator == GeneratorType::H_RHG;
+        bool success = is_hypergraph ? ValidateHypergraph(std::get<Hypergraph>(instance), allow_multi_edges, comm)
+                                     : ValidateGraph(std::get<Graph>(instance), config.self_loops, config.directed, false, comm);
+        MPI_Allreduce(MPI_IN_PLACE, &success, 1, MPI_C_BOOL, MPI_LAND, comm);
         if (!success) {
             if (output_error) {
-                std::cerr << "Error: graph validation failed\n";
+                std::cerr << "Error: " << (is_hypergraph ? "hypergraph" : "graph") << " validation failed\n";
             }
             MPI_Abort(comm, 1);
         } else if (output_info) {
