@@ -68,6 +68,7 @@ std::unordered_map<std::string, FileFormat> GetOutputFormatMap() {
 std::unordered_map<std::string, FileFormat> GetInputFormatMap() {
     return {
         {"extension", FileFormat::EXTENSION},
+        {"hmetis", FileFormat::HMETIS},
         {"metis", FileFormat::METIS},
         {"parhip", FileFormat::PARHIP},
         {"plain-edgelist", FileFormat::PLAIN_EDGE_LIST},

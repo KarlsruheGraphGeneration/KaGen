@@ -10,6 +10,9 @@ FileGraphFactory::NormalizeParameters(PGeneratorConfig config, PEID rank, PEID s
     const auto required  = config.is_hypergraph ? std::optional{GraphType::HYPERGRAPH} : std::nullopt;
     auto       reader    = CreateGraphReader(config.input_graph.format, config.input_graph, rank, size, required);
     config.is_hypergraph = reader->Type() == GraphType::HYPERGRAPH;
+    if (config.is_hypergraph && config.skip_postprocessing) {
+        throw ConfigurationError("hypergraph file input requires finalization; do not skip postprocessing");
+    }
     return config;
 }
 

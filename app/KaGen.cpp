@@ -888,10 +888,19 @@ For hypergraphs, checks incidence arrays, vertex IDs, duplicate pins and model-s
             ->transform(CLI::CheckedTransformer(GetInputFormatMap()).description(""))
             ->description(R"(The following file formats are supported:
   - metis:          text format used by METIS
+  - hmetis:         native hypergraph format (0, 1, 10, 11)
   - parhip:         binary format used by ParHIP
   - plain-edgelist: text file containing one edge per line, separated by spaces or tabs, starting at 0)");
         cmd->add_flag("--drop-vertex-weights", config.input_graph.drop_vertex_weights, "Drop vertex weights");
         cmd->add_flag("--drop-edge-weights", config.input_graph.drop_edge_weights, "Drop edge weights");
+        cmd->add_option(
+               "--hyperedge-distribution", config.input_graph.hyperedge_distribution,
+               "Hypergraph input: balance-edges or balance-pins")
+            ->transform(CLI::CheckedTransformer(GetHypergraphEdgeDistributionMap()));
+        cmd->add_option(
+               "--hypervertex-distribution", config.input_graph.hypervertex_distribution,
+               "Hypergraph input: balance-vertices or balance-degrees")
+            ->transform(CLI::CheckedTransformer(GetHypergraphVertexDistributionMap()));
 
         cmd->add_option("--input-vtx-width", config.input_graph.vtx_width, "")->capture_default_str();
         cmd->add_option("--input-adjncy-width", config.input_graph.adjncy_width, "")->capture_default_str();

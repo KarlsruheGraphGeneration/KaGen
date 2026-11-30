@@ -9,6 +9,7 @@
 
 #include <cctype>
 #include <string>
+#include <string_view>
 
 namespace kagen {
 class MappedFileToker {
@@ -50,6 +51,17 @@ public:
         if (ValidPosition()) {
             Advance();
         }
+    }
+
+    std::string_view ScanLine() {
+        const auto begin = position_;
+        SkipLine();
+        auto end = position_;
+        if (end > begin && contents_[end - 1] == '\n')
+            --end;
+        if (end > begin && contents_[end - 1] == '\r')
+            --end;
+        return {contents_ + begin, end - begin};
     }
 
     inline std::uint64_t ScanUnsigned() {
@@ -159,7 +171,7 @@ private:
     }
 
     static std::size_t FileSize(const int fd) {
-        struct stat file_info {};
+        struct stat file_info{};
         fstat(fd, &file_info);
         return static_cast<std::size_t>(file_info.st_size);
     }

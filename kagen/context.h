@@ -41,6 +41,12 @@ struct ImageMeshConfig {
     SInt                 rows_per_pe          = 0;
 };
 
+enum class HypergraphEdgeDistribution { BALANCE_EDGES, BALANCE_PINS };
+enum class HypergraphVertexDistribution { BALANCE_VERTICES, BALANCE_DEGREES };
+
+std::unordered_map<std::string, HypergraphEdgeDistribution> GetHypergraphEdgeDistributionMap();
+std::unordered_map<std::string, HypergraphVertexDistribution> GetHypergraphVertexDistributionMap();
+
 struct InputGraphConfig {
     std::string       filename                            = "";
     FileFormat        format                              = FileFormat::EXTENSION;
@@ -56,6 +62,8 @@ struct InputGraphConfig {
 
     bool drop_vertex_weights = false;
     bool drop_edge_weights   = false;
+    HypergraphEdgeDistribution hyperedge_distribution = HypergraphEdgeDistribution::BALANCE_EDGES;
+    HypergraphVertexDistribution hypervertex_distribution = HypergraphVertexDistribution::BALANCE_VERTICES;
 };
 
 struct VertexWeightConfig {

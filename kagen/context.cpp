@@ -12,6 +12,18 @@
 #include <unordered_set>
 
 namespace kagen {
+std::unordered_map<std::string, HypergraphEdgeDistribution> GetHypergraphEdgeDistributionMap() {
+    return {
+        {"balance-edges", HypergraphEdgeDistribution::BALANCE_EDGES},
+        {"balance-pins", HypergraphEdgeDistribution::BALANCE_PINS}};
+}
+
+std::unordered_map<std::string, HypergraphVertexDistribution> GetHypergraphVertexDistributionMap() {
+    return {
+        {"balance-vertices", HypergraphVertexDistribution::BALANCE_VERTICES},
+        {"balance-degrees", HypergraphVertexDistribution::BALANCE_DEGREES}};
+}
+
 std::unordered_map<std::string, OutputHeader> GetOutputHeaderMap() {
     return {
         {"always", OutputHeader::ALWAYS},
@@ -770,7 +782,16 @@ PGeneratorConfig CreateConfigFromString(const std::string& options_str, PGenerat
         if (format_it == formats.end()) {
             throw std::runtime_error("invalid graph input format");
         }
-        config.input_graph.format = format_it->second;
+        config.input_graph.format       = format_it->second;
+        const auto edges                = get_string_or_default("hyperedge_distribution", "balance-edges");
+        const auto vertices             = get_string_or_default("hypervertex_distribution", "balance-vertices");
+        const auto edge_distributions   = GetHypergraphEdgeDistributionMap();
+        const auto vertex_distributions = GetHypergraphVertexDistributionMap();
+        if (!edge_distributions.count(edges) || !vertex_distributions.count(vertices)) {
+            throw std::invalid_argument("invalid hypergraph input distribution");
+        }
+        config.input_graph.hyperedge_distribution   = edge_distributions.at(edges);
+        config.input_graph.hypervertex_distribution = vertex_distributions.at(vertices);
     }
     {
         const auto        distributions = GetGraphRedistributionMap();

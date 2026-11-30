@@ -18,7 +18,8 @@ compressed pin ranges.
 Both the option-string CLI and named hypergraph subcommands default to hMetis output.
 An explicit incompatible format, such as `-f edgelist` or `-f parhip`, is an error;
 it is never silently replaced or skipped.
-Hypergraph I/O currently supports unweighted hMetis output, not hypergraph input or a public binary format.
+Hypergraph I/O supports native hMetis input and output, including vertex and hyperedge weights.
+There is no public binary hypergraph format.
 
 ## Reader/writer compatibility
 
@@ -37,13 +38,63 @@ output type is also checked against actual data and global MPI metadata, so an e
 rank cannot accidentally select a graph-only writer for a distributed hypergraph.
 
 `CreateGraphReader(..., GraphType::HYPERGRAPH)` explicitly requires a hypergraph
-reader and errors before opening a graph-only input format. No currently registered
-reader supports this requirement. These checks prepare for future hypergraph readers;
-they do not add a reader or convert hypergraphs to ordinary graphs.
+reader and errors before opening a graph-only input format. The `hmetis` reader
+satisfies this requirement and returns native hyperedges.
 
 Programmatic callers that pass a configuration to `CreateConfigFromString` can set
 `output_graph.formats_explicit=true` to preserve an explicitly selected `edgelist`
 format for rejection by the disk-output path. The CLI sets this automatically for `-f`.
+
+## hMetis input and output
+
+The original graph writer maps every ordinary graph edge to a two-pin hyperedge.
+The hypergraph branch already had a native hypergraph writer, including expansion
+of compressed pin ranges, but no native reader. The reader added here adapts
+DistHGP's independent vertex/hyperedge distribution approach using KaGen's mmap
+tokenizer and range helpers. The native writer now handles both weight arrays,
+including the distributed vertex-weight footer.
+
+```sh
+mpirun -np 4 build/app/KaGen -f hmetis -o output.hgr file \
+  --filename input.hgr --input-format hmetis \
+  --hyperedge-distribution balance-pins --hypervertex-distribution balance-degrees
+```
+
+The corresponding library option string is:
+
+```text
+file;filename=input.hgr;input_format=hmetis;hyperedge_distribution=balance-pins;hypervertex_distribution=balance-degrees
+```
+
+Input format inference recognizes `.hgr` and `.hmetis`. The reader accepts hMetis
+formats `0` (unweighted), `1` (hyperedge weights), `10` (vertex weights), and `11`
+(both), with one scalar weight per vertex. Signed weights, comments, whitespace,
+CRLF and a missing final newline are supported. IDs must be one-based and within
+the header's vertex domain; malformed/truncated records, extra data, integer
+overflow and additional weight constraints are rejected. Empty and singleton
+hyperedges, isolated vertices, pin order and repeated pins are preserved; the
+optional structural validator rejects repeated pins.
+
+By default vertices and hyperedges are independently balanced by count.
+`hyperedge_distribution` selects `balance-edges` or `balance-pins`;
+`hypervertex_distribution` selects `balance-vertices` or `balance-degrees`.
+Pin/degree balancing places boundaries between whole hyperedges/vertices; a
+large individual item can therefore cause imbalance. Zero-total workloads fall
+back to count balancing. Root-only and explicit vertex distributions are also
+supported. Each rank scans the text file to build an O(m) row/pin-prefix index;
+degree balancing additionally uses O(n) metadata. Pins are stored only for the
+rank's selected hyperedges. This is text parsing, not a binary random-access reader.
+
+The native writer emits one row per hyperedge, expanding compact pin ranges
+and writing each vertex at most once in increasing ID order. Separate hyperedges
+with identical pin sets retain their multiplicity and weights. Shared-file output
+writes all hyperedge rows before all vertex weights in global vertex order.
+Per-rank output uses local counts in the header, global one-based pin IDs, and
+the rank's own vertex weights after the hyperedge rows. These files are rank
+fragments and can reference vertices owned by other ranks.
+Native weighted input/output also works through external-memory buffering; those
+temporary buffers are private implementation files, not a public binary format.
+Generated weights and permutations remain outside this change.
 
 ## Names and syntax
 

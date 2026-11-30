@@ -67,6 +67,8 @@ public:
      */
     virtual Graph Read(SInt from_vertex, SInt to_vertex, SInt to_edge, GraphRepresentation representation) = 0;
 
+    // Hypergraphs distribute vertices and hyperedges independently.
+
     /*!
      * Finds the tail vertex of the given edge ID.
      *

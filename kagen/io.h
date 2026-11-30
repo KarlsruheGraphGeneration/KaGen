@@ -44,6 +44,8 @@ struct GraphFragment {
     int   deficits;
 };
 
+std::vector<SInt> ReadExplicitVertexDistribution(const std::string& filename, bool is_prefix_sum);
+
 GraphFragment ReadGraphFragment(
     GraphReader& reader, GraphRepresentation representation, const InputGraphConfig& config, PEID rank, PEID size);
 

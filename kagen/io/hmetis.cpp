@@ -12,6 +12,10 @@ HmetisWriter::HmetisWriter(
     : StandardGraphWriter(config, graph, info, rank, size),
       directed_(directed) {}
 
+std::unique_ptr<GraphReader> HmetisFactory::CreateReaderImpl(const InputGraphConfig& config, PEID, PEID) const {
+    return std::make_unique<HmetisHypergraphReader>(config.filename);
+}
+
 void HmetisWriter::WriteHeader(const std::string& filename, const SInt n, const SInt m) {
     BufferedTextOutput<> out(tag::append, filename);
     out.WriteInt(m / 2).WriteChar(' ').WriteInt(n);
@@ -35,12 +39,10 @@ bool HmetisWriter::WriteBody(const std::string& filename) {
     for (SInt e = 0; e < graph_.edges.size(); ++e) {
         const auto& [from, to] = graph_.edges[e];
 
-        if (info_.has_edge_weights) {
-            out.WriteInt(static_cast<SInt>(graph_.edge_weights[e])).WriteChar(' ');
-        }
-
         // Edges should only occur in one direction
         if (directed_ || from < to) {
+            if (info_.has_edge_weights)
+                out.WriteInt(graph_.edge_weights[e]).WriteChar(' ');
             out.WriteInt(from + 1).WriteChar(' ').WriteInt(to + 1).WriteChar('\n').Flush();
         }
     }

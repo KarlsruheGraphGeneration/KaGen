@@ -119,13 +119,12 @@ void SwapoutHypergraphChunk(std::ofstream& out, const Hypergraph& graph) {
     HyperedgeOffsets      hyperedge_offsets       = graph.hyperedge_offsets;
     HyperedgeRangeOffsets hyperedge_range_offsets = graph.hyperedge_range_offsets;
 
-    if (hyperedge_offsets.empty()) {
-        hyperedge_offsets.push_back(0);
-    }
-
-    if (hyperedge_range_offsets.empty()) {
-        hyperedge_range_offsets.push_back(0);
-    }
+    const auto offset_count =
+        std::max<std::size_t>(1, std::max(hyperedge_offsets.size(), hyperedge_range_offsets.size()));
+    if (hyperedge_offsets.empty())
+        hyperedge_offsets.resize(offset_count, 0);
+    if (hyperedge_range_offsets.empty())
+        hyperedge_range_offsets.resize(offset_count, 0);
 
     const SInt vertex_range_begin = graph.vertex_range.first;
     const SInt vertex_range_end   = graph.vertex_range.second;
@@ -150,6 +149,12 @@ void SwapoutHypergraphChunk(std::ofstream& out, const Hypergraph& graph) {
 
     out.write(reinterpret_cast<const char*>(&num_ranges), sizeof(SInt));
     out.write(reinterpret_cast<const char*>(graph.hyperedge_ranges.data()), sizeof(PinRange) * num_ranges);
+    const SInt num_vertex_weights = graph.vertex_weights.size();
+    const SInt num_edge_weights   = graph.hyperedge_weights.size();
+    out.write(reinterpret_cast<const char*>(&num_vertex_weights), sizeof(SInt));
+    out.write(reinterpret_cast<const char*>(graph.vertex_weights.data()), sizeof(SSInt) * num_vertex_weights);
+    out.write(reinterpret_cast<const char*>(&num_edge_weights), sizeof(SInt));
+    out.write(reinterpret_cast<const char*>(graph.hyperedge_weights.data()), sizeof(SSInt) * num_edge_weights);
 }
 
 Hypergraph SwapinHypergraphChunk(std::ifstream& in) {
@@ -178,6 +183,15 @@ Hypergraph SwapinHypergraphChunk(std::ifstream& in) {
     in.read(reinterpret_cast<char*>(&num_ranges), sizeof(SInt));
     graph.hyperedge_ranges.resize(num_ranges);
     in.read(reinterpret_cast<char*>(graph.hyperedge_ranges.data()), sizeof(PinRange) * num_ranges);
+    SInt num_vertex_weights = 0, num_edge_weights = 0;
+    in.read(reinterpret_cast<char*>(&num_vertex_weights), sizeof(SInt));
+    graph.vertex_weights.resize(num_vertex_weights);
+    in.read(reinterpret_cast<char*>(graph.vertex_weights.data()), sizeof(SSInt) * num_vertex_weights);
+    in.read(reinterpret_cast<char*>(&num_edge_weights), sizeof(SInt));
+    graph.hyperedge_weights.resize(num_edge_weights);
+    in.read(reinterpret_cast<char*>(graph.hyperedge_weights.data()), sizeof(SSInt) * num_edge_weights);
+    if (!in)
+        throw IOError("truncated hypergraph temporary buffer");
 
     if (graph.hyperedge_offsets.empty()) {
         graph.hyperedge_offsets.push_back(0);
@@ -474,13 +488,7 @@ GenerateChunks(PGeneratorConfig config, const std::vector<SInt>& vertex_distribu
             local_info.local_n += graph.NumberOfLocalVertices();
             local_info.has_vertex_weights |= !graph.vertex_weights.empty();
             local_info.local_m += graph.NumberOfLocalHyperedges();
-
-            if (!graph.hyperedge_weights.empty()) {
-                if (output_error) {
-                    std::cerr << "Error: hyperedge weights are not supported in external mode\n";
-                }
-                MPI_Abort(comm, 1);
-            }
+            local_info.has_edge_weights |= !graph.hyperedge_weights.empty();
 
             if (output_info) {
                 std::cout << "writing hypergraph to external buffer ... " << std::flush;

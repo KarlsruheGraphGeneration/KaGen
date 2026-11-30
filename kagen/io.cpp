@@ -174,8 +174,6 @@ void ValidateIOConfiguration(PGeneratorConfig& config, const PEID rank, const PE
     ValidateOutputFormats(config.output_graph, config.is_hypergraph ? GraphType::HYPERGRAPH : GraphType::GRAPH);
 }
 
-namespace {
-
 std::vector<SInt> ReadExplicitVertexDistribution(const std::string& filename, const bool is_prefix_sum) {
     MappedFileToker toker(filename);
     toker.SkipSpaces();
@@ -195,11 +193,12 @@ std::vector<SInt> ReadExplicitVertexDistribution(const std::string& filename, co
     return number_of_vertices;
 }
 
-} // namespace
-
 GraphFragment ReadGraphFragment(
     GraphReader& reader, const GraphRepresentation representation, const InputGraphConfig& config, const PEID rank,
     const PEID size) {
+    if (reader.Type() != GraphType::GRAPH) {
+        throw IOError("selected reader returns a hypergraph; use ReadHypergraph");
+    }
     const auto [n, m] = reader.ReadSize();
 
     if (reader.HasDeficit(ReaderDeficits::REQUIRES_REDISTRIBUTION)

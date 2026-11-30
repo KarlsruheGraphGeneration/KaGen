@@ -99,6 +99,8 @@ TEST(IOCompatibility, EveryRegisteredWriterDeclaresHypergraphSupport) {
     auto              graph = MakeHypergraph();
     OutputGraphConfig config;
     GraphInfo         info;
+    info.global_n = 4;
+    info.global_m = 1;
     for (const auto& [format, factory]: GetGraphFormatFactories()) {
         const bool supported =
             format == FileFormat::HMETIS || format == FileFormat::COORDINATES || format == FileFormat::NOOP;
@@ -115,11 +117,10 @@ TEST(IOCompatibility, RejectsGraphReadersForExplicitHypergraphInputBeforeOpening
     config.filename = "/missing/input/metis";
     for (const auto format:
          {FileFormat::METIS, FileFormat::PARHIP, FileFormat::PLAIN_EDGE_LIST, FileFormat::WEIGHTED_BINARY_EDGE_LIST,
-          FileFormat::NETD_ARE, FileFormat::HMETIS}) {
+          FileFormat::NETD_ARE}) {
         EXPECT_THROW(CreateGraphReader(format, config, 0, 1, GraphType::HYPERGRAPH), IOError) << format;
     }
     EXPECT_THROW(CreateGraphReader("/missing/input.metis", config, 0, 1, GraphType::HYPERGRAPH), IOError);
-    EXPECT_THROW(CreateGraphReader(FileFormat::HMETIS, config, 0, 1), IOError);
 }
 
 TEST(IOCompatibility, RejectsHypergraphReaderToGraphOnlyWriter) {
