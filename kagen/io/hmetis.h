@@ -7,9 +7,12 @@
 #include <string>
 
 namespace kagen {
+SInt CountHmetisGraphRecords(const Graph& graph, bool directed);
+
 class HmetisWriter : public StandardGraphWriter {
 public:
     HmetisWriter(bool directed, const OutputGraphConfig& config, Graph& graph, GraphInfo info, PEID rank, PEID size);
+    void Prepare(MPI_Comm comm) final;
 
 protected:
     void WriteHeader(const std::string& filename, SInt n, SInt m) final;
@@ -17,6 +20,7 @@ protected:
     bool WriteBody(const std::string& filename) final;
 
     void WriteFooter(const std::string& filename) final;
+    bool WritesFooterOnEveryRank() const final { return true; }
 
 private:
     bool directed_;

@@ -288,6 +288,8 @@ void WriteGraph(GraphWriter& writer, const OutputGraphConfig& config, const bool
     const PEID size = GetCommSize(comm);
     const PEID rank = GetCommRank(comm);
 
+    writer.Prepare(comm);
+
     const std::string filename = config.distributed ? config.filename + "." + std::to_string(rank) : config.filename;
 
     // Each rank owns its fragment. Only rank zero creates the shared output file.

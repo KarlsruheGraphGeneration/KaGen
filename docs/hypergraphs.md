@@ -95,6 +95,11 @@ Native weighted input/output also works through external-memory buffering; those
 temporary buffers are private implementation files, not a public binary format.
 Generated weights and permutations remain outside this change.
 
+Ordinary undirected graphs can also be written as hMetis. An edge stored in both
+directions is emitted once, and loops are written as singleton hyperedges.
+`hmetis-directed` writes one record per arc for ordinary graphs. hMetis readers
+interpret those records as hyperedges, so arc direction is lost.
+
 ## Zoltan text output
 
 Select `-f zoltan` to write the `.hg` format consumed by Zoltan's `zdrive` with

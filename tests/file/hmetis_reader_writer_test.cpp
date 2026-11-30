@@ -359,6 +359,40 @@ TEST_F(HmetisIOTest, DistributedFilesUseLocalCountsGlobalPinsAndLocalWeights) {
     }
 }
 
+TEST_F(HmetisIOTest, WritesWeightedGraphsAndCountsLoopsAndDirectedArcs) {
+    for (const auto representation: {GraphRepresentation::EDGE_LIST, GraphRepresentation::CSR}) {
+        Graph graph;
+        graph.representation = representation;
+        graph.vertex_range = ComputeRange(3, size, rank);
+        graph.xadj = {0};
+        for (SInt u = graph.vertex_range.first; u < graph.vertex_range.second; ++u) {
+            const SInt v = 2 - u;
+            graph.vertex_weights.push_back(10 + u);
+            graph.edge_weights.push_back(4 + u);
+            if (representation == GraphRepresentation::CSR) {
+                graph.adjncy.push_back(v);
+                graph.xadj.push_back(graph.adjncy.size());
+            } else {
+                graph.edges.emplace_back(u, v);
+            }
+        }
+        for (const auto directed: {false, true}) {
+            OutputGraphConfig config;
+            config.filename = (directory / "graph.hmetis").string();
+            const auto format = directed ? FileFormat::HMETIS_DIRECTED : FileFormat::HMETIS;
+            const GraphInfo info(graph, MPI_COMM_WORLD);
+            auto writer = GetGraphFormatFactory(format)->CreateWriter(config, graph, info, rank, size);
+            WriteGraph(*writer, config, false, MPI_COMM_WORLD);
+            const auto output = Full(config.filename);
+            EXPECT_EQ(output.NumberOfLocalHyperedges(), directed ? 3 : 2);
+            EXPECT_EQ(output.hyperedge_offsets, directed ? (HyperedgeOffsets{0, 2, 3, 5}) : (HyperedgeOffsets{0, 2, 3}));
+            EXPECT_EQ(output.hyperedge_pins, directed ? (HyperedgePins{0, 2, 1, 2, 0}) : (HyperedgePins{0, 2, 1}));
+            EXPECT_EQ(output.hyperedge_weights, directed ? (EdgeWeights{4, 5, 6}) : (EdgeWeights{4, 5}));
+            EXPECT_EQ(output.vertex_weights, (VertexWeights{10, 11, 12}));
+        }
+    }
+}
+
 TEST_F(HmetisIOTest, RejectsMissingWeights) {
     auto              graph = Distributed(Put(Tiny(11)));
     GraphInfo         info(graph, MPI_COMM_WORLD);

@@ -92,7 +92,7 @@ bool StandardWriter::Write(const int pass, const std::string& filename) {
         }
         return WriteBody(filename);
     }
-    if (write_header_footer) {
+    if (write_header_footer || WritesFooterOnEveryRank()) {
         WriteFooter(filename);
     }
     return false;

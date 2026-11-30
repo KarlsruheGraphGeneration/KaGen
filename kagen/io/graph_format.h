@@ -110,6 +110,8 @@ public:
 
     virtual ~GraphWriter() = default;
 
+    virtual void Prepare(MPI_Comm) {}
+
     // Note: may not  assume that previous passes were called on the same GraphWriter object
     /*!
      * Write the graph to the given file. This can happen interleaved with the output from other PEs by calling this
@@ -158,6 +160,8 @@ protected:
     virtual bool WriteBody(const std::string& filename) = 0;
 
     virtual void WriteFooter(const std::string& filename);
+
+    virtual bool WritesFooterOnEveryRank() const { return false; }
 };
 
 class StandardGraphWriter : public StandardWriter {

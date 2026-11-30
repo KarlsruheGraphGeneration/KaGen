@@ -1,16 +1,57 @@
 #include "kagen/io/hmetis.h"
 
+#include "kagen/definitions.h"
 #include "kagen/io/buffered_writer.h"
 #include "kagen/io/hmetis_hypergraph.h"
 
 #include <unordered_map>
 
 namespace kagen {
+namespace {
+template <typename Callback>
+void ForEachHmetisGraphRecord(const Graph& graph, const bool directed, Callback emit) {
+    const auto visit = [&](SInt from, SInt to, SInt edge) {
+        if (directed || from <= to) {
+            emit(from, to, edge);
+        }
+    };
+    if (graph.representation == GraphRepresentation::CSR) {
+        for (SInt u = 0; u < graph.NumberOfLocalVertices(); ++u) {
+            for (SInt e = graph.xadj[u]; e < graph.xadj[u + 1]; ++e) {
+                visit(graph.vertex_range.first + u, graph.adjncy[e], e);
+            }
+        }
+    } else {
+        for (SInt e = 0; e < graph.edges.size(); ++e) {
+            visit(graph.edges[e].first, graph.edges[e].second, e);
+        }
+    }
+}
+} // namespace
+
+SInt CountHmetisGraphRecords(const Graph& graph, const bool directed) {
+    SInt records = 0;
+    ForEachHmetisGraphRecord(graph, directed, [&](SInt, SInt, SInt) { ++records; });
+    return records;
+}
+
 HmetisWriter::HmetisWriter(
     const bool directed, const OutputGraphConfig& config, Graph& graph, const GraphInfo info, const PEID rank,
     const PEID size)
     : StandardGraphWriter(config, graph, info, rank, size),
-      directed_(directed) {}
+      directed_(directed) {
+    info_.local_m = CountHmetisGraphRecords(graph, directed);
+}
+
+void HmetisWriter::Prepare(MPI_Comm comm) {
+    MPI_Allreduce(&info_.local_m, &info_.global_m, 1, KAGEN_MPI_SINT, MPI_SUM, comm);
+    bool valid_weights = (!info_.has_edge_weights || graph_.edge_weights.size() == graph_.NumberOfLocalEdges())
+                         && (!info_.has_vertex_weights || graph_.vertex_weights.size() == graph_.NumberOfLocalVertices());
+    MPI_Allreduce(MPI_IN_PLACE, &valid_weights, 1, MPI_C_BOOL, MPI_LAND, comm);
+    if (!valid_weights) {
+        throw IOError("missing or inconsistent hMetis weights");
+    }
+}
 
 std::unique_ptr<GraphReader> HmetisFactory::CreateReaderImpl(const InputGraphConfig& config, PEID, PEID) const {
     return std::make_unique<HmetisHypergraphReader>(config.filename);
@@ -18,7 +59,7 @@ std::unique_ptr<GraphReader> HmetisFactory::CreateReaderImpl(const InputGraphCon
 
 void HmetisWriter::WriteHeader(const std::string& filename, const SInt n, const SInt m) {
     BufferedTextOutput<> out(tag::append, filename);
-    out.WriteInt(m / 2).WriteChar(' ').WriteInt(n);
+    out.WriteInt(m).WriteChar(' ').WriteInt(n);
     if (info_.has_vertex_weights || info_.has_edge_weights) {
         out.WriteChar(' ');
         if (info_.has_vertex_weights) {
@@ -36,18 +77,17 @@ void HmetisWriter::WriteHeader(const std::string& filename, const SInt n, const 
 bool HmetisWriter::WriteBody(const std::string& filename) {
     BufferedTextOutput<> out(tag::append, filename);
 
-    for (SInt e = 0; e < graph_.edges.size(); ++e) {
-        const auto& [from, to] = graph_.edges[e];
-
-        // Edges should only occur in one direction
-        if (directed_ || from < to) {
-            if (info_.has_edge_weights)
-                out.WriteInt(graph_.edge_weights[e]).WriteChar(' ');
-            out.WriteInt(from + 1).WriteChar(' ').WriteInt(to + 1).WriteChar('\n').Flush();
+    ForEachHmetisGraphRecord(graph_, directed_, [&](SInt from, SInt to, SInt edge) {
+        if (info_.has_edge_weights) {
+            out.WriteInt(graph_.edge_weights[edge]).WriteChar(' ');
         }
-    }
+        out.WriteInt(from + 1);
+        if (from != to) {
+            out.WriteChar(' ').WriteInt(to + 1);
+        }
+        out.WriteChar('\n').Flush();
+    });
 
-    // Only call WriteFooter() if we have vertex weights
     return info_.has_vertex_weights;
 }
 
