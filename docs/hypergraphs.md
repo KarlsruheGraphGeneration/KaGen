@@ -1,0 +1,116 @@
+# Hypergraph option strings and validation
+
+Use the same option string with the CLI or C++ library:
+
+```sh
+mpirun -np 4 build/app/KaGen -o example.hgr options \
+  'hgnm;n=10000;m=20000;k=4;lower-size-bound=2;upper-size-bound=8;seed=17;validate'
+```
+
+```cpp
+kagen::KaGen generator(MPI_COMM_WORLD);
+auto hypergraph = generator.GenerateHypergraphFromOptionString(
+    "hgnm;n=10000;m=20000;k=4;lower-size-bound=2;upper-size-bound=8;seed=17;validate");
+```
+
+The result is a `kagen::Hypergraph` with dedicated incidence arrays and optional
+compressed pin ranges.
+The option-string path defaults to hMetis output. With the named CLI subcommands,
+explicitly choose `-f hmetis` instead of the default ordinary graph edge-list writer.
+Hypergraph I/O currently supports unweighted hMetis output, not hypergraph input or a public binary format.
+
+## Names and syntax
+
+Select `hgnm`, `hgnp`, `hrgg2d`, `hrhg`, or `cigam`, either as a flag or through
+`type=<name>`. The original names `h_gnm`, `h_gnp`, `hyper_rgg2d`, and
+`hyper_hyperbolic` remain supported; `hyper_gnm`, `hyper_gnp` and `hyper_rhg` are aliases.
+
+Separate options with semicolons and list elements with commas. Hyphens and
+underscores in keys are interchangeable. Boolean values accept `1/0`, `true/false`
+or `yes/no`; a bare flag means true. Conflicting aliases and malformed new numeric
+or list values are rejected. Unknown options retain the existing unused-option warning.
+
+Common options include `n`, `N`, `m`, `M`, `k`, `seed`, `quiet`, `debug` and `validate`.
+`N`/`M` are base-2 exponents. `fast`/`allow_duplicates` permits duplicate hyperedges
+where supported. `approx` or `exact` selects the Erdos–Renyi sampling mode.
+General weight generation and vertex/hyperedge permutation support are not added by this change.
+
+## Model controls
+
+| Model | Options |
+| --- | --- |
+| HGNM | `lower-size-bound`, `upper-size-bound`, `alpha` (alias `decay`), `deterministic-size-distribution`, `size-decay`, `pin-budget` |
+| HGNP | Size bounds or `sizes`; `p`/`prob`, `size-probs`, `size-probs-file`, `size-expected`, `size-expected-file`, `edge-budget`, `size-decay`, `pin-budget` |
+| HRGG2D | `r`/`radius`/`fixed-radius`, or `radius-exponent`; `minr`, `maxr`, expected size bounds, `pin-budget`, `rq`/`radius-quantile`, `coordinates` |
+| HRHG | Geometric options above plus `gamma`, `center-g`, `hp-floats`/`no-hp-floats` |
+| CIGAM | `lambda`, `c`, `breakpoints`, `sizes` or size bounds, `mode`, `edge-budget`, `size-decay` |
+
+Config-field spellings such as `size_dist_lower_bound`, `size_dist_pin_budget`,
+`size_probabilities`, `size_expected_counts`, `min_hyperedge_radius`,
+`max_hyperedge_radius`, `hyperedge_radius_exponent`, `center_plexp` and `cigam_*`
+are also accepted. `EB`/`log-edge-budget` and `PB`/`log-pin-budget` specify base-2
+budget exponents. Do not combine an exact budget with its logarithmic form.
+
+For geometric models, `radius-exponent` or `pin-budget` selects random radii.
+Use either a fixed radius or a radius distribution. Radius bounds and corresponding
+expected size bounds are alternatives. Geometric size bounds and pin budgets
+describe expectations, not strict bounds on every realized hyperedge.
+Boundary processing uses `exact`, `approx-range` or `approx-floyd`, alternatively
+`partial-cell-mode=exact|range|floyd`.
+
+HGNP probability/count vectors refer to consecutive sizes starting at the lower
+size bound. With `sizes=2,4`, vectors instead refer to the distinct explicit sizes
+in increasing order and must have exactly one entry per size. Explicit sizes
+cannot be combined with size bounds or budget-based HGNP modes. Numeric files
+have one probability/expected count per line, as with the existing CLI.
+
+CIGAM modes are `paper` (aliases `reference`, `python`), `exact`, and `approx`
+(alias `fast` when used as a mode value). This is separate from the bare `fast`
+flag controlling duplicate checks. Budget scaling and size-decay weighting have
+the same mode restrictions as the existing CIGAM CLI.
+
+Examples:
+
+```text
+hgnp;n=100;k=4;sizes=2,4;size-probs=0.01,0.00001;validate
+hrgg2d;n=1000;m=200;k=4;radius-exponent=2.5;minr=0.03;maxr=0.1;approx-floyd;validate
+hrhg;n=1000;m=200;gamma=2.6;center-g=2.8;r=1;validate
+cigam;n=128;k=4;sizes=3;lambda=1;c=2;breakpoints=1;mode=exact;edge-budget=64;validate
+```
+
+## Reproducibility
+
+The seed must match across MPI ranks. Reproduce a run with the same generator
+parameters, seed, MPI process count and build environment. For both graph and
+hypergraph generators, the seed alone does not promise the same global instance
+when the process count changes. A fixed virtual partition count can help in some
+models, but is not a universal guarantee. No seed or sampling algorithm was changed.
+
+## Validation
+
+Enable with CLI `--validate`/`-V`, option-string `validate`, or the existing library
+verification setting. `ValidateHypergraph(graph, allow_multi_edges, comm)` in
+`kagen/tools/validator.h` can also validate an existing hypergraph collectively.
+
+The validator checks:
+
+- Consecutive, non-overlapping rank vertex ranges beginning at zero.
+- Monotone offset arrays beginning at zero and ending at their payload size.
+- Agreement between explicit-pin and range hyperedge counts.
+- Global vertex ID bounds, valid nonempty pin ranges, and absence of repeated pins,
+  including overlaps between ranges and explicit pins.
+- Correct lengths of optional weight arrays, without generating or changing weights.
+- Duplicate hyperedges across ranks when the selected model forbids them.
+
+Duplicate detection canonicalizes edges as interval sequences and compares complete
+records after hash-based redistribution. It is exact even if hashes collide and
+does not expand compressed ranges. It requires additional memory/communication;
+records exceeding the implementation's MPI `int` count limits are rejected explicitly.
+Rank-local failures are agreed collectively before the next communication phase.
+
+HGNM, HGNP and CIGAM reject duplicate hyperedges unless `fast`/`allow_duplicates`
+is enabled. Geometric models permit identical pin sets from distinct centers, and
+may also contain empty/singleton hyperedges. Duplicate pins are always invalid.
+Structural validation does not prove sampling distributions or expected budgets.
+Hypergraph validation currently requires in-memory generation; external-memory
+generation rejects a validation request instead of silently skipping it.

@@ -49,6 +49,16 @@ HyperGNP<BigInt>::HyperGNP(const PGeneratorConfig& config, const PEID rank, cons
 
 template <typename BigInt>
 void HyperGNP<BigInt>::GenerateCSR() {
+    if (!config_.cigam_sizes.empty()) {
+        auto& sizes = config_.cigam_sizes;
+        std::sort(sizes.begin(), sizes.end());
+        sizes.erase(std::unique(sizes.begin(), sizes.end()), sizes.end());
+        if (sizes.front() < 2 || sizes.back() > config_.n) {
+            throw ConfigurationError("HGNP explicit sizes must be in [2, n]");
+        }
+        config_.size_dist_lower_bound = sizes.front();
+        config_.size_dist_upper_bound = sizes.back();
+    }
     const SInt lower_bound = config_.size_dist_lower_bound;
     const SInt hard_upper_bound =
         config_.size_dist_upper_bound != 0 ? std::min(config_.size_dist_upper_bound, config_.n) : config_.n;
@@ -63,6 +73,18 @@ void HyperGNP<BigInt>::GenerateCSR() {
 #endif
         LoadSizeDistributionInputs();
         SelectProbabilityMode();
+    }
+
+    if (!config_.cigam_sizes.empty()) {
+        if (probs_type_ == ProbabilityMode::EdgeBudget || probs_type_ == ProbabilityMode::EdgeAndPinBudget) {
+            throw ConfigurationError("HGNP explicit sizes require probabilities or per-size expected counts, not budgets");
+        }
+        if ((probs_type_ == ProbabilityMode::ExplicitProbabilities
+             && config_.size_probabilities.size() != config_.cigam_sizes.size())
+            || (probs_type_ == ProbabilityMode::ExplicitExpectedCounts
+                && config_.size_expected_counts.size() != config_.cigam_sizes.size())) {
+            throw ConfigurationError("HGNP requires one probability/expected count per explicit size (in increasing size order)");
+        }
     }
 
     const SInt upper_bound = EffectiveUpperBound(hard_upper_bound, lower_bound);
@@ -793,6 +815,11 @@ template <typename BigInt>
 std::vector<HGNPSizePlan> HyperGNP<BigInt>::BuildGenerationPlan(const SInt lower_bound, const SInt upper_bound) {
     std::vector<HGNPSizePlan> plan;
 
+    if (!config_.cigam_sizes.empty()) {
+        for (const SInt k: config_.cigam_sizes) AppendSizePlanIfNeeded(k, lower_bound, plan);
+        return plan;
+    }
+
     /*
      * EdgeAndPinBudget produces a sparse set of nonzero size counts.
      * Iterating through every k in [lower_bound, upper_bound] would
@@ -1138,14 +1165,18 @@ template <typename BigInt>
 SizeGenerationParameters
 HyperGNP<BigInt>::GetSizeGenerationParameters(const SInt hyperedge_size, const SInt lower_bound) {
     SizeGenerationParameters params;
+    const auto index = config_.cigam_sizes.empty()
+                           ? hyperedge_size - lower_bound
+                           : static_cast<SInt>(std::lower_bound(config_.cigam_sizes.begin(), config_.cigam_sizes.end(), hyperedge_size)
+                                               - config_.cigam_sizes.begin());
 
     switch (probs_type_) {
         case ProbabilityMode::ExplicitProbabilities:
-            params.probability = config_.size_probabilities[hyperedge_size - lower_bound];
+            params.probability = config_.size_probabilities[index];
             break;
 
         case ProbabilityMode::ExplicitExpectedCounts:
-            params.expected_count = config_.size_expected_counts[hyperedge_size - lower_bound];
+            params.expected_count = config_.size_expected_counts[index];
             break;
 
         case ProbabilityMode::EdgeBudget:
@@ -1217,6 +1248,7 @@ void HyperGNP<BigInt>::GenerateBudgetSizeCounts(const SInt lower_bound, const SI
 
 template <typename BigInt>
 SInt HyperGNP<BigInt>::EffectiveUpperBound(SInt hard_upper_bound, SInt lower_bound) {
+    if (!config_.cigam_sizes.empty()) return config_.cigam_sizes.back();
     switch (probs_type_) {
         case ProbabilityMode::ExplicitProbabilities:
             return std::min<SInt>(lower_bound + static_cast<SInt>(config_.size_probabilities.size()) - 1, config_.n);

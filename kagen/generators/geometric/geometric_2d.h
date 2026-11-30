@@ -37,7 +37,7 @@ public:
     }
 
 protected:
-    void GenerateGeometry() {
+    void GenerateGeometry(VertexRange& vertex_range, Coordinates& coordinates) {
         vertex_gen_start_ = std::chrono::steady_clock::now();
         // Generate per PE point distribution
         for (SInt i = local_chunk_start_; i < local_chunk_end_; ++i) {
@@ -49,9 +49,9 @@ protected:
             GenerateChunk(i);
         }
 
-        SetVertexRange(start_node_, start_node_ + num_nodes_);
+        vertex_range = {start_node_, start_node_ + num_nodes_};
         if (config_.coordinates) {
-            CollectCoordinates();
+            CollectCoordinates(coordinates);
         }
         if (config_.debug) {
             std::ofstream out(config_.output_graph.filename + "_vertex_ranges_rank_" + std::to_string(rank_) + ".csv");
@@ -280,13 +280,13 @@ protected:
         std::get<3>(cell) = true;
     }
 
-    inline void CollectCoordinates() {
+    void CollectCoordinates(Coordinates& coordinates) {
         for (SInt chunk_id = local_chunk_start_; chunk_id < local_chunk_end_; chunk_id++) {
             for (SInt i = 0; i < cells_per_chunk_; ++i) {
                 auto& cell_vertices = vertices_[ComputeGlobalCellId(chunk_id, i)];
                 for (auto& vertex: cell_vertices) {
                     auto& [x, y, id] = vertex;
-                    PushCoordinate(x, y);
+                    coordinates.first.emplace_back(x, y);
                 }
             }
         }

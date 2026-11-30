@@ -390,7 +390,7 @@ void SetupCommandLineArguments(CLI::App& app, PGeneratorConfig& config) {
     app.add_flag("-V,--validate", config.validate_simple_graph)
         ->description(
             R"(Validate that the generated graph is undirected and does not have duplicated edges or inconsistent edge weights.
-This is mostly useful for experimental graph generators or when using KaGen to load graphs from disk.)");
+For hypergraphs, checks incidence arrays, vertex IDs, duplicate pins and model-specific duplicate hyperedges.)");
     app.add_flag(
         "--skip-postprocessing", config.skip_postprocessing,
         "Skip postprocessing (repair inconsistency due to floating point inaccuracies etc.)");

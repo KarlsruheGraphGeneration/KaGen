@@ -28,7 +28,6 @@ HyperRGG2DFactory::NormalizeParameters(PGeneratorConfig config, PEID rank, const
     }
 
     config.is_hypergraph         = true;
-    config.validate_simple_graph = false;
 
     if (config.edge_weights.generator_type != EdgeWeightGeneratorType::DEFAULT) {
         throw ConfigurationError("edge weights are not implemented for hypergraphs yet");
@@ -52,7 +51,9 @@ HyperRGG2DFactory::NormalizeParameters(PGeneratorConfig config, PEID rank, const
             "must not exceed upper hyperedge size bound");
     }
 
-    config.min_hyperedge_radius = EuclideanRadiusForExpectedHyperedgeSize(config.size_dist_lower_bound, config.n);
+    if (config.min_hyperedge_radius == -1.0) {
+        config.min_hyperedge_radius = EuclideanRadiusForExpectedHyperedgeSize(config.size_dist_lower_bound, config.n);
+    }
 
     if (config.size_dist_upper_bound > 0) {
         config.max_hyperedge_radius = EuclideanRadiusForExpectedHyperedgeSize(config.size_dist_upper_bound, config.n);

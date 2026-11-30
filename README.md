@@ -197,7 +197,7 @@ Other output formats include:
 - `-f edgelist`: DIMACS edge list format (default)
 - `-f binary-edgelist`: DIMACS binary edge list format, use `--32` to write the file with 32 bit data types 
 - `-f metis`: Metis graph format
-- `-f hmetis`: hMetis hypergraph format; **note:** KaGen still generates a graph, i.e., every hyperedge will contain two pins
+- `-f hmetis`: hMetis hypergraph format; graph generators write two-pin hyperedges, while hypergraph generators write their native incidence
 - `-f dot`: GraphViz dot file (add `-C` to include vertex coordinates for 2D graph generators)
 - `-f coordinates`: Text file containing vertex coordinates 
 - `-f parhip`: Binary graph format used by [ParHIP](https://github.com/KaHIP/KaHIP)
@@ -213,6 +213,9 @@ One graph can be stored in multiple formats by passing the `-f` repeatedly, e.g.
 If you want each PE to write its edges to a seperate file, use the `--distributed-output` flag.
 
 ## Using the KaGen Library
+
+The five hypergraph generators also support the option-string interface. See
+[hypergraph options and validation](docs/hypergraphs.md) for parameters, examples and limitations.
 
 The KaGen library is located at `build/library/libkagen.a` (use `-DBUILD_SHARED_LIBS=On` to build a shared library instead) and can be used in C++ and C projects.
 If you are using CMake, you can use KaGen by adding this repository as a Git submodule to your project and including it in your CMake configuration:

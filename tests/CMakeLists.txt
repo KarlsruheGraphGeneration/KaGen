@@ -100,6 +100,10 @@ kagen_add_test(test_option_string_result
     FILES hypergraph/option_string_result_test.cpp
     CORES 1 2)
 
+kagen_add_test(test_hypergraph_options
+    FILES hypergraph/option_string_test.cpp
+    CORES 1 2 3 4)
+
 kagen_add_test(test_hgnm
     FILES hypergraph/hgnm_test.cpp
     CORES 1 2 3 4)

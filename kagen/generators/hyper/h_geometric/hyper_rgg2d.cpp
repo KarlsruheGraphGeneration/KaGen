@@ -314,7 +314,7 @@ void HyperRGG2D::GenerateCSR() {
     }
     policy_ = std::make_unique<HyperRGG2DPolicy>(*this);
 
-    GenerateGeometry();
+    GenerateGeometry(hypergraph_.vertex_range, hypergraph_.coordinates);
 
     policy_.reset();
     if (config_.debug) {

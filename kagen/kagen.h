@@ -359,6 +359,8 @@ public:
     /*!
      * Sets the seed for the random number generator (Default: 0).
      * Must be the same on all PEs.
+     * Reproducibility also depends on the generator configuration and MPI process count;
+     * the same seed does not guarantee the same global instance with a different process count.
      * @param seed Seed for random number generation.
      */
     void SetSeed(int seed);
@@ -462,6 +464,7 @@ public:
      * - ba
      * - kronecker
      * - rmat
+     * - hgnm, hgnp, hrgg2d, hrhg, cigam (hypergraphs)
      *
      * Use the following keys to specify generator properties:
      * - n=<SInt>             -- number of nodes
@@ -484,6 +487,10 @@ public:
      * - coordinates          -- generate coordinates (only for geometric graph generators)
      *
      * Depending on the selected generator type, some options are mandatory, some are optional and some are ignored.
+     * Hypergraph options also include size bounds/distributions, comma-separated lists,
+     * expected budgets, radius controls and CIGAM model parameters; see docs/hypergraphs.md.
+     * Hypergraphs store incidence in dedicated pin and range arrays.
+     * `validate` enables collective structural validation and model-specific duplicate checks.
      * The following example generates a RGG2D graph with 100 nodes and 200 edges: `rgg2d;n=100;m=200`.
      *
      * @type options Options string with key=value pairs.
