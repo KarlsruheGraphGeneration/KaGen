@@ -491,6 +491,11 @@ public:
      */
     GeneratedInstance GenerateFromOptionString(const std::string& options);
 
+    //! Generate an ordinary graph, or report a configuration error for hypergraph options.
+    Graph GenerateGraphFromOptionString(const std::string& options);
+    //! Generate a native hypergraph, or report a configuration error for graph options.
+    Hypergraph GenerateHypergraphFromOptionString(const std::string& options);
+
     Graph GenerateDirectedGNM(SInt n, SInt m, bool self_loops = false);
 
     Graph GenerateUndirectedGNM(SInt n, SInt m, bool self_loops = false);

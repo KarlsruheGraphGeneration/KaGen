@@ -66,7 +66,8 @@ void GenerateInMemoryToDisk(PGeneratorConfig config, MPI_Comm comm) {
 }
 
 GeneratedInstance GenerateInMemory(
-    const PGeneratorConfig& config_template, GraphRepresentation representation, MPI_Comm comm) {
+    const PGeneratorConfig& config_template, GraphRepresentation representation, MPI_Comm comm,
+    const std::optional<InstanceKind> expected_kind) {
     PEID rank, size;
     MPI_Comm_rank(comm, &rank);
     MPI_Comm_size(comm, &size);
@@ -92,6 +93,12 @@ GeneratedInstance GenerateInMemory(
 
     auto generator = factory->Create(config, rank, size);
     const bool is_hypergraph = generator->IsHypergraph();
+    const auto kind = is_hypergraph ? InstanceKind::HYPERGRAPH : InstanceKind::GRAPH;
+    if (expected_kind && *expected_kind != kind) {
+        throw ConfigurationError(
+            is_hypergraph ? "options request a hypergraph; expected a graph"
+                          : "options request a graph; expected a hypergraph");
+    }
     if (is_hypergraph) {
         representation = GraphRepresentation::CSR;
     }

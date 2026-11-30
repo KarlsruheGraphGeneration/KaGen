@@ -238,10 +238,14 @@ target_link_libraries(<your-target> PUBLIC KaGen::KaGen)
 Examples on how to use the C and C++ interfaces are available in the `examples/` directory.
 The examples given below only show the C++ interface.
 
-**Note**: Instead of calling the library functions listed below, you can also use `KaGen::GenerateFromOptionString()` 
-to pass the generator options as a string (documentation is available in `kagen/kagen.h`).
+Pass an option string to `KaGen::GenerateGraphFromOptionString()` or
+`KaGen::GenerateHypergraphFromOptionString()` when the caller knows which kind it needs.
+`KaGen::GenerateFromOptionString()` returns a `std::variant<Graph, Hypergraph>` for callers
+that accept either kind. Existing graph-only option-string calls can migrate by renaming
+the call to `GenerateGraphFromOptionString()`.
 
-The library functions return the generated graph as an instance of type `kagen::Graph`. 
+Graph-only library functions return a `kagen::Graph`; hypergraph-only functions return a
+`kagen::Hypergraph` with native incidence, including compact pin ranges.
 By default, the graph is represented as an edge list, i.e., a vector `kagen::Graph::edges[]` containing pairs of vertices.
 To generate a graph in compressed sparse row (CSR) format, call `kagen::KaGen::UseCSRRepresentation()` before generating the graph. 
 Then, access the graph via `kagen::Graph::xadj[]` and `kagen::Graph::adjncy[]`.
@@ -557,7 +561,7 @@ mpirun -n <nproc> ./KaGen image
 ```c++
 KaGen gen(MPI_COMM_WORLD);
 
-Graph graph = gen.GenerateFromOptionString("image;filename=<...>;...");
+Graph graph = gen.GenerateGraphFromOptionString("image;filename=<...>;...");
 ```
 
 --- 
@@ -579,7 +583,7 @@ mpirun -n <nproc> ./KaGen file
 ```c++
 KaGen gen(MPI_COMM_WORLD);
 
-Graph graph = gen.GenerateFromOptionString("file;filename=<...>;input_format=<...>;distribution=<...>");
+Graph graph = gen.GenerateGraphFromOptionString("file;filename=<...>;input_format=<...>;distribution=<...>");
 ```
 
 ---

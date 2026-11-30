@@ -575,13 +575,23 @@ void KaGen::UseCSRRepresentation() {
 namespace {
 auto GenericGenerateFromOptionString(
     const std::string& options_str, PGeneratorConfig base_config, const GraphRepresentation representation,
-    MPI_Comm comm) {
-    return GenerateInMemory(CreateConfigFromString(options_str, base_config), representation, comm);
+    MPI_Comm comm, const std::optional<InstanceKind> expected_kind = std::nullopt) {
+    return GenerateInMemory(CreateConfigFromString(options_str, base_config), representation, comm, expected_kind);
 }
 } // namespace
 
 GeneratedInstance KaGen::GenerateFromOptionString(const std::string& options) {
     return GenericGenerateFromOptionString(options, *config_, representation_, comm_);
+}
+
+Graph KaGen::GenerateGraphFromOptionString(const std::string& options) {
+    return std::get<Graph>(
+        GenericGenerateFromOptionString(options, *config_, representation_, comm_, InstanceKind::GRAPH));
+}
+
+Hypergraph KaGen::GenerateHypergraphFromOptionString(const std::string& options) {
+    return std::get<Hypergraph>(
+        GenericGenerateFromOptionString(options, *config_, representation_, comm_, InstanceKind::HYPERGRAPH));
 }
 
 Graph KaGen::GenerateDirectedGNM(const SInt n, const SInt m, const bool self_loops) {
