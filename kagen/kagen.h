@@ -11,6 +11,7 @@
     #include <unordered_map>
     #include <unordered_set>
     #include <utility>
+    #include <variant>
     #include <vector>
 #endif
 
@@ -341,6 +342,39 @@ private:
         return copy;
     }
 };
+
+struct Hypergraph {
+    VertexRange    vertex_range{};
+    VertexWeights  vertex_weights;
+    Coordinates    coordinates;
+
+    HyperedgeOffsets      hyperedge_offsets{0};
+    HyperedgePins         hyperedge_pins;
+    HyperedgeRangeOffsets hyperedge_range_offsets;
+    HyperedgeRanges       hyperedge_ranges;
+    EdgeWeights           hyperedge_weights;
+
+    SInt NumberOfLocalVertices() const {
+        return vertex_range.second - vertex_range.first;
+    }
+
+    SInt NumberOfLocalHyperedges() const {
+        const auto num_offsets = std::max(hyperedge_offsets.size(), hyperedge_range_offsets.size());
+        return num_offsets == 0 ? 0 : static_cast<SInt>(num_offsets - 1);
+    }
+
+    SInt NumberOfLocalPins() const {
+        SInt num_pins = static_cast<SInt>(hyperedge_pins.size());
+
+        for (const auto& range: hyperedge_ranges) {
+            num_pins += range.end - range.begin;
+        }
+
+        return num_pins;
+    }
+};
+
+using GeneratedInstance = std::variant<Graph, Hypergraph>;
 
 class KaGen {
 public:
