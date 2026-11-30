@@ -127,14 +127,17 @@ private:
 
 class ParhipFactory : public FileFormatFactory {
 public:
+    bool CanRead(GraphType type) const final { return type == GraphType::GRAPH; }
+    bool CanWrite(GraphType type) const final { return type == GraphType::GRAPH; }
     std::vector<std::string> DefaultExtensions() const final {
         return {"parhip", "bgf"}; // Keep *.bgf for legacy reasons
     }
 
-    std::unique_ptr<GraphReader> CreateReader(const InputGraphConfig& config, PEID rank, PEID size) const final;
+protected:
+    std::unique_ptr<GraphReader> CreateReaderImpl(const InputGraphConfig& config, PEID rank, PEID size) const final;
 
     std::unique_ptr<GraphWriter>
-    CreateWriter(const OutputGraphConfig& config, Graph& graph, GraphInfo info, PEID rank, PEID size) const final;
+    CreateWriterImpl(const OutputGraphConfig& config, Graph& graph, GraphInfo info, PEID rank, PEID size) const final;
 };
 
 template <typename VertexId, typename VertexWeight, typename EdgeWeight>

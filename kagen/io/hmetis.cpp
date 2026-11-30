@@ -56,25 +56,20 @@ void HmetisWriter::WriteFooter(const std::string& filename) {
     }
 }
 
-std::unique_ptr<GraphWriter> HmetisFactory::CreateWriter(
+std::unique_ptr<GraphWriter> HmetisFactory::CreateWriterImpl(
     const OutputGraphConfig& config, Graph& graph, const GraphInfo info, const PEID rank, const PEID size) const {
     return std::make_unique<HmetisWriter>(false, config, graph, info, rank, size);
 }
 
-std::unique_ptr<GraphWriter> HmetisFactory::CreateHypergraphWriter(
+std::unique_ptr<GraphWriter> HmetisFactory::CreateHypergraphWriterImpl(
     const OutputGraphConfig& config, const Hypergraph& hypergraph, const GraphInfo info, const PEID rank,
     const PEID size) const {
     return std::make_unique<HmetisHypergraphWriter>(config, hypergraph, info, rank, size);
 }
 
-std::unique_ptr<GraphWriter> DirectedHmetisFactory::CreateWriter(
+std::unique_ptr<GraphWriter> DirectedHmetisFactory::CreateWriterImpl(
     const OutputGraphConfig& config, Graph& graph, const GraphInfo info, const PEID rank, const PEID size) const {
     return std::make_unique<HmetisWriter>(true, config, graph, info, rank, size);
-}
-
-std::unique_ptr<GraphWriter> DirectedHmetisFactory::CreateHypergraphWriter(
-    const OutputGraphConfig&, const Hypergraph&, GraphInfo, PEID, PEID) const {
-    throw IOError("hmetis-directed does not support hypergraphs; use hmetis instead");
 }
 
 HmetisEpWriter::HmetisEpWriter(
@@ -132,7 +127,7 @@ bool HmetisEpWriter::WriteBody(const std::string& filename) {
 
     return false;
 }
-std::unique_ptr<GraphWriter> HmetisEpFactory::CreateWriter(
+std::unique_ptr<GraphWriter> HmetisEpFactory::CreateWriterImpl(
     const OutputGraphConfig& config, Graph& graph, const GraphInfo info, const PEID rank, const PEID size) const {
     return std::make_unique<HmetisEpWriter>(config, graph, info, rank, size);
 }

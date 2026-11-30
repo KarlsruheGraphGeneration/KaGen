@@ -74,6 +74,7 @@ struct OutputGraphConfig {
     std::string             filename    = "out";
     bool                    extension   = false;
     std::vector<FileFormat> formats     = {FileFormat::EDGE_LIST};
+    bool                    formats_explicit = false; // Set by the CLI when -f is supplied.
     OutputHeader            header      = OutputHeader::ROOT;
     bool                    distributed = false;
     int                     width       = 64;

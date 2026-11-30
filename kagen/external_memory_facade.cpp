@@ -566,17 +566,14 @@ GenerateChunks(PGeneratorConfig config, const std::vector<SInt>& vertex_distribu
 } // namespace
 
 void GenerateExternalMemoryToDisk(PGeneratorConfig config, MPI_Comm comm) {
-    if (config.is_hypergraph) {
-        ValidateHypergraphOutputFormats(config.output_graph);
-    }
-
-
-    if (config.is_hypergraph && config.validate_simple_graph) {
-        throw ConfigurationError("hypergraph validation requires in-memory generation");
-    }
     PEID rank, size;
     MPI_Comm_rank(comm, &rank);
     MPI_Comm_size(comm, &size);
+
+    ValidateIOConfiguration(config, rank, size);
+    if (config.is_hypergraph && config.validate_simple_graph) {
+        throw ConfigurationError("hypergraph validation requires in-memory generation");
+    }
 
     const bool output_error = (rank == ROOT);
     const bool output_info  = (rank == ROOT && !config.quiet);

@@ -29,13 +29,12 @@ void GenerateInMemoryToDisk(PGeneratorConfig config, MPI_Comm comm) {
     MPI_Comm_size(comm, &size);
     MPI_Comm_rank(comm, &rank);
 
+    ValidateIOConfiguration(config, rank, size);
+
     const GraphRepresentation representation =
         config.is_hypergraph ? GraphRepresentation::CSR : GraphRepresentation::EDGE_LIST;
 
     auto instance = GenerateInMemory(config, representation, comm);
-    if (std::holds_alternative<Hypergraph>(instance)) {
-        ValidateHypergraphOutputFormats(config.output_graph);
-    }
 
     const auto t_start_io = MPI_Wtime();
 
@@ -52,8 +51,6 @@ void GenerateInMemoryToDisk(PGeneratorConfig config, MPI_Comm comm) {
         auto writer = factory->CreateWriterForInstance(config.output_graph, instance, info, rank, size);
         if (writer != nullptr) {
             WriteGraph(*writer.get(), config.output_graph, rank == ROOT && !config.quiet, comm);
-        } else if (!config.quiet && rank == ROOT) {
-            std::cout << "Warning: invalid file format " << format << " for writing; skipping\n";
         }
     }
 

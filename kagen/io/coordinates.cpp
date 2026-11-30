@@ -41,12 +41,12 @@ bool CoordinatesWriter::WriteBody(const std::string& filename) {
     return false;
 }
 
-std::unique_ptr<GraphWriter> CoordinatesFactory::CreateWriter(
+std::unique_ptr<GraphWriter> CoordinatesFactory::CreateWriterImpl(
     const OutputGraphConfig& config, Graph& graph, const GraphInfo info, const PEID rank, const PEID size) const {
     return std::make_unique<CoordinatesWriter>(config, graph.coordinates, info, rank, size);
 }
 
-std::unique_ptr<GraphWriter> CoordinatesFactory::CreateHypergraphWriter(
+std::unique_ptr<GraphWriter> CoordinatesFactory::CreateHypergraphWriterImpl(
     const OutputGraphConfig& config, const Hypergraph& hypergraph, const GraphInfo info, const PEID rank,
     const PEID size) const {
     return std::make_unique<CoordinatesWriter>(config, hypergraph.coordinates, info, rank, size);

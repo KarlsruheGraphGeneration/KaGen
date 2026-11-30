@@ -96,6 +96,39 @@ bool StandardWriter::Write(const int pass, const std::string& filename) {
 }
 
 void StandardWriter::WriteFooter(const std::string&) {}
+Hypergraph GraphReader::ReadHypergraph(const InputGraphConfig&, PEID, PEID) {
+    throw IOError("selected reader does not support hypergraphs");
+}
+
+std::unique_ptr<GraphReader> FileFormatFactory::CreateReader(
+    const InputGraphConfig& config, PEID rank, PEID size, std::optional<GraphType> required_type) const {
+    if (required_type && !CanRead(*required_type)) {
+        throw IOError(
+            *required_type == GraphType::HYPERGRAPH ? "selected file format does not support reading hypergraphs"
+                                                    : "selected file format does not support reading graphs");
+    }
+    if (!CanRead(GraphType::GRAPH) && !CanRead(GraphType::HYPERGRAPH)) {
+        throw IOError("selected file format is not available for reading");
+    }
+    auto reader = CreateReaderImpl(config, rank, size);
+    if (!reader || !CanRead(reader->Type()) || (required_type && reader->Type() != *required_type)) {
+        throw IOError("reader does not support the requested graph/hypergraph type");
+    }
+    return reader;
+}
+
+std::unique_ptr<GraphWriter> FileFormatFactory::CreateWriter(
+    const OutputGraphConfig& config, Graph& graph, GraphInfo info, PEID rank, PEID size) const {
+    if (!CanWrite(GraphType::GRAPH)) {
+        throw IOError("selected output format does not support writing graphs");
+    }
+    auto writer = CreateWriterImpl(config, graph, info, rank, size);
+    if (!writer) {
+        throw IOError("selected output format has no graph writer");
+    }
+    return writer;
+}
+
 std::unique_ptr<GraphWriter> FileFormatFactory::CreateWriterForInstance(
     const OutputGraphConfig& config, GeneratedInstance& instance, GraphInfo info, PEID rank, PEID size) const {
     if (const auto* hypergraph = std::get_if<Hypergraph>(&instance)) {
@@ -105,7 +138,14 @@ std::unique_ptr<GraphWriter> FileFormatFactory::CreateWriterForInstance(
 }
 
 std::unique_ptr<GraphWriter> FileFormatFactory::CreateHypergraphWriter(
-    const OutputGraphConfig&, const Hypergraph&, GraphInfo, PEID, PEID) const {
-    throw IOError("output format does not support hypergraphs");
+    const OutputGraphConfig& config, const Hypergraph& hypergraph, GraphInfo info, PEID rank, PEID size) const {
+    if (!CanWrite(GraphType::HYPERGRAPH)) {
+        throw IOError("selected output format does not support writing hypergraphs");
+    }
+    auto writer = CreateHypergraphWriterImpl(config, hypergraph, info, rank, size);
+    if (!writer) {
+        throw IOError("selected output format has no hypergraph writer");
+    }
+    return writer;
 }
 } // namespace kagen

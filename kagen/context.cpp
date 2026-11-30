@@ -837,7 +837,8 @@ PGeneratorConfig CreateConfigFromString(const std::string& options_str, PGenerat
             throw std::runtime_error("edge weights are not implemented for hypergraphs yet");
         }
 
-        if (config.output_graph.formats.size() == 1 && config.output_graph.formats.front() == FileFormat::EDGE_LIST) {
+        if (!config.output_graph.formats_explicit && config.output_graph.formats.size() == 1
+            && config.output_graph.formats.front() == FileFormat::EDGE_LIST) {
             config.output_graph.formats = {FileFormat::HMETIS};
         }
     }

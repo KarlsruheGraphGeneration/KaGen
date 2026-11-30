@@ -107,6 +107,7 @@ void SetupCommandLineArguments(CLI::App& app, PGeneratorConfig& config) {
         return [&config, generator] {
             config.generator     = generator;
             config.is_hypergraph = true;
+            if (!config.output_graph.formats_explicit) config.output_graph.formats = {FileFormat::HMETIS};
         };
     };
 
@@ -901,6 +902,7 @@ For hypergraphs, checks incidence arrays, vertex IDs, duplicate pins and model-s
     // IO options
     app.add_option("-o,--output", config.output_graph.filename, "Output filename");
     app.add_option("-f,--output-format", config.output_graph.formats)
+        ->each([&config](const std::string&) { config.output_graph.formats_explicit = true; })
         ->transform(CLI::CheckedTransformer(GetOutputFormatMap()).description(""))
         ->description(R"(File formats for the generated graph, available formats are:
   - noop:            do not save the generated graph

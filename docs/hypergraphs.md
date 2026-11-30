@@ -15,9 +15,35 @@ auto hypergraph = generator.GenerateHypergraphFromOptionString(
 
 The result is a `kagen::Hypergraph` with dedicated incidence arrays and optional
 compressed pin ranges.
-The option-string path defaults to hMetis output. With the named CLI subcommands,
-explicitly choose `-f hmetis` instead of the default ordinary graph edge-list writer.
+Both the option-string CLI and named hypergraph subcommands default to hMetis output.
+An explicit incompatible format, such as `-f edgelist` or `-f parhip`, is an error;
+it is never silently replaced or skipped.
 Hypergraph I/O currently supports unweighted hMetis output, not hypergraph input or a public binary format.
+
+## Reader/writer compatibility
+
+KaGen checks every selected output format before generation, temporary buffering,
+or opening/truncating output files. Native hypergraphs may be written using `hmetis`;
+`coordinates` is allowed for coordinate output, and `noop` discards output.
+Graph-only formats (including `hmetis-directed` and the experimental graph-conversion
+writers) are rejected for hypergraph generators or hypergraph readers. A single
+unsupported entry rejects the entire output-format list, including in external-memory mode.
+
+The factory APIs also check compatibility. Factories advertise `CanRead(GraphType)`
+and `CanWrite(GraphType)` and implement the protected `CreateReaderImpl` /
+`CreateWriterImpl` hooks. Public `CreateReader` / `CreateWriter` calls validate these
+capabilities. Readers declare the kind of incidence they return through `Type()`;
+output type is also checked against actual data and global MPI metadata, so an empty
+rank cannot accidentally select a graph-only writer for a distributed hypergraph.
+
+`CreateGraphReader(..., GraphType::HYPERGRAPH)` explicitly requires a hypergraph
+reader and errors before opening a graph-only input format. No currently registered
+reader supports this requirement. These checks prepare for future hypergraph readers;
+they do not add a reader or convert hypergraphs to ordinary graphs.
+
+Programmatic callers that pass a configuration to `CreateConfigFromString` can set
+`output_graph.formats_explicit=true` to preserve an explicitly selected `edgelist`
+format for rejection by the disk-output path. The CLI sets this automatically for `-f`.
 
 ## Names and syntax
 

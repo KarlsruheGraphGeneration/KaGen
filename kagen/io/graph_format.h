@@ -6,9 +6,11 @@
 #include <mpi.h>
 
 #include <memory>
+#include <optional>
 #include <string>
 
 namespace kagen {
+enum class GraphType { GRAPH, HYPERGRAPH };
 enum ReaderDeficits {
     //! Indicates that the reader has no deficits, i.e., none of the deficits enumerated is applicable.
     NONE = 0,
@@ -36,6 +38,9 @@ public:
     using GraphSize = std::pair<SInt, SInt>;
 
     virtual ~GraphReader() = default;
+
+    virtual GraphType Type() const { return GraphType::GRAPH; }
+    virtual Hypergraph ReadHypergraph(const InputGraphConfig& config, PEID rank, PEID size);
 
     /*!
      * Should return the number of vertices and the number of edges in the graph. If the size of the graph can not be
@@ -174,24 +179,28 @@ public:
      */
     virtual std::vector<std::string> DefaultExtensions() const = 0;
 
-    //! May return `nullptr` if reading the file format is not supported.
-    virtual std::unique_ptr<GraphReader> CreateReader(
-        [[maybe_unused]] const InputGraphConfig& config, [[maybe_unused]] PEID rank, [[maybe_unused]] PEID size) const {
-        return nullptr;
-    }
+    virtual bool CanRead(GraphType) const { return false; }
+    virtual bool CanWrite(GraphType) const { return false; }
 
-    //! May return `nullptr` if writing the file format is not supported.
-    virtual std::unique_ptr<GraphWriter> CreateWriter(
-        [[maybe_unused]] const OutputGraphConfig& config, [[maybe_unused]] Graph& graph,
-        [[maybe_unused]] GraphInfo info, [[maybe_unused]] PEID rank, [[maybe_unused]] PEID size) const {
-        return nullptr;
-    }
-
+    std::unique_ptr<GraphReader> CreateReader(
+        const InputGraphConfig& config, PEID rank, PEID size,
+        std::optional<GraphType> required_type = std::nullopt) const;
+    std::unique_ptr<GraphWriter>
+    CreateWriter(const OutputGraphConfig& config, Graph& graph, GraphInfo info, PEID rank, PEID size) const;
     std::unique_ptr<GraphWriter> CreateWriterForInstance(
         const OutputGraphConfig& config, GeneratedInstance& instance, GraphInfo info, PEID rank, PEID size) const;
-
-    virtual std::unique_ptr<GraphWriter> CreateHypergraphWriter(
+    std::unique_ptr<GraphWriter> CreateHypergraphWriter(
         const OutputGraphConfig& config, const Hypergraph& hypergraph, GraphInfo info, PEID rank, PEID size) const;
+
+protected:
+    virtual std::unique_ptr<GraphReader> CreateReaderImpl(const InputGraphConfig&, PEID, PEID) const {
+        return nullptr;
+    }
+    virtual std::unique_ptr<GraphWriter> CreateWriterImpl(
+        const OutputGraphConfig&, Graph&, GraphInfo, PEID, PEID) const { return nullptr; }
+    virtual std::unique_ptr<GraphWriter> CreateHypergraphWriterImpl(
+        const OutputGraphConfig&, const Hypergraph&, GraphInfo, PEID, PEID) const { return nullptr; }
+
 };
 
 //
@@ -209,17 +218,18 @@ public:
 
 class NoopFactory : public FileFormatFactory {
 public:
+    bool CanWrite(GraphType) const final { return true; }
     std::vector<std::string> DefaultExtensions() const final {
         return {};
     }
 
-    std::unique_ptr<GraphWriter> CreateWriter(
+    std::unique_ptr<GraphWriter> CreateWriterImpl(
         const OutputGraphConfig& config, Graph&, const GraphInfo info, const PEID rank,
         const PEID size) const final {
         return std::make_unique<NoopWriter>(config, info, rank, size);
     }
 
-    std::unique_ptr<GraphWriter> CreateHypergraphWriter(
+    std::unique_ptr<GraphWriter> CreateHypergraphWriterImpl(
         const OutputGraphConfig& config, const Hypergraph&, const GraphInfo info, const PEID rank,
         const PEID size) const final {
         return std::make_unique<NoopWriter>(config, info, rank, size);

@@ -22,14 +22,15 @@ private:
 
 class CoordinatesFactory : public FileFormatFactory {
 public:
+    bool CanWrite(GraphType) const final { return true; }
     std::vector<std::string> DefaultExtensions() const final {
         return {"xyz"};
     }
 
     std::unique_ptr<GraphWriter>
-    CreateWriter(const OutputGraphConfig& config, Graph& graph, GraphInfo info, PEID rank, PEID size) const final;
+    CreateWriterImpl(const OutputGraphConfig& config, Graph& graph, GraphInfo info, PEID rank, PEID size) const final;
 
-    std::unique_ptr<GraphWriter> CreateHypergraphWriter(
+    std::unique_ptr<GraphWriter> CreateHypergraphWriterImpl(
         const OutputGraphConfig& config, const Hypergraph& hypergraph, GraphInfo info, PEID rank, PEID size) const final;
 };
 } // namespace kagen

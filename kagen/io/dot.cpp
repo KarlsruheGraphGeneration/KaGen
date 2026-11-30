@@ -50,12 +50,12 @@ void DotWriter::WriteFooter(const std::string& filename) {
     out.WriteString("}\n").Flush();
 }
 
-std::unique_ptr<GraphWriter> DotFactory::CreateWriter(
+std::unique_ptr<GraphWriter> DotFactory::CreateWriterImpl(
     const OutputGraphConfig& config, Graph& graph, const GraphInfo info, const PEID rank, const PEID size) const {
     return std::make_unique<DotWriter>(false, config, graph, info, rank, size);
 }
 
-std::unique_ptr<GraphWriter> DirectedDotFactory::CreateWriter(
+std::unique_ptr<GraphWriter> DirectedDotFactory::CreateWriterImpl(
     const OutputGraphConfig& config, Graph& graph, const GraphInfo info, const PEID rank, const PEID size) const {
     return std::make_unique<DotWriter>(true, config, graph, info, rank, size);
 }

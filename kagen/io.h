@@ -24,15 +24,20 @@ private:
 
 const std::unordered_map<FileFormat, std::unique_ptr<FileFormatFactory>>& GetGraphFormatFactories();
 
-void ValidateHypergraphOutputFormats(const OutputGraphConfig& config);
-
 const std::unique_ptr<FileFormatFactory>& GetGraphFormatFactory(FileFormat format);
 
-std::unique_ptr<GraphReader>
-CreateGraphReader(const std::string& filename, const InputGraphConfig& config, PEID rank, PEID size);
+std::unique_ptr<GraphReader> CreateGraphReader(
+    const std::string& filename, const InputGraphConfig& config, PEID rank, PEID size,
+    std::optional<GraphType> required_type = std::nullopt);
 
-std::unique_ptr<GraphReader>
-CreateGraphReader(const FileFormat format, const InputGraphConfig& config, PEID rank, PEID size);
+std::unique_ptr<GraphReader> CreateGraphReader(
+    const FileFormat format, const InputGraphConfig& config, PEID rank, PEID size,
+    std::optional<GraphType> required_type = std::nullopt);
+
+//! Check every output format before generation or file mutation.
+void ValidateOutputFormats(const OutputGraphConfig& config, GraphType type);
+//! Resolve generator/reader type and check input/output compatibility before generation.
+void ValidateIOConfiguration(PGeneratorConfig& config, PEID rank, PEID size);
 
 struct GraphFragment {
     Graph graph;

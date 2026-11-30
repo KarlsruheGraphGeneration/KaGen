@@ -279,6 +279,18 @@ int main(int argc, char* argv[]) {
         "--deg0-weight", config.weight_deg0_vertices, "[--weight-vertices-by-degree] Weight for isolated vertices.");
     CLI11_PARSE(app, argc, argv);
 
+    std::unique_ptr<GraphReader> reader;
+    try {
+        reader = CreateGraphReader(in_config.format, in_config, 0, 1);
+        ValidateOutputFormats(out_config, reader->Type());
+        if (reader->Type() == GraphType::HYPERGRAPH) {
+            throw IOError("pangraph does not support hypergraph input");
+        }
+    } catch (const IOError& error) {
+        std::cerr << "Error: " << error.what() << '\n';
+        return EXIT_FAILURE;
+    }
+
     // Create output file to make sure that we can write there -- otherwise, we might waste a lot of time with no
     // results ...
     if (std::ofstream out(out_config.filename); !out) {
@@ -298,7 +310,6 @@ int main(int argc, char* argv[]) {
         }
     }
 
-    const auto reader        = CreateGraphReader(in_config.format, in_config, 0, 1);
     const auto reported_size = reader->ReadSize();
     Graph      in_memory_graph;
 

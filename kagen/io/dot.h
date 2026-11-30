@@ -24,21 +24,25 @@ private:
 
 class DotFactory : public FileFormatFactory {
 public:
+    bool CanWrite(GraphType type) const final { return type == GraphType::GRAPH; }
     std::vector<std::string> DefaultExtensions() const final {
         return {"dot"};
     }
 
+protected:
     std::unique_ptr<GraphWriter>
-    CreateWriter(const OutputGraphConfig& config, Graph& graph, GraphInfo info, PEID rank, PEID size) const final;
+    CreateWriterImpl(const OutputGraphConfig& config, Graph& graph, GraphInfo info, PEID rank, PEID size) const final;
 };
 
 class DirectedDotFactory : public FileFormatFactory {
 public:
+    bool CanWrite(GraphType type) const final { return type == GraphType::GRAPH; }
     std::vector<std::string> DefaultExtensions() const final {
         return {"dot"};
     }
 
+protected:
     std::unique_ptr<GraphWriter>
-    CreateWriter(const OutputGraphConfig& config, Graph& graph, GraphInfo info, PEID rank, PEID size) const final;
+    CreateWriterImpl(const OutputGraphConfig& config, Graph& graph, GraphInfo info, PEID rank, PEID size) const final;
 };
 } // namespace kagen

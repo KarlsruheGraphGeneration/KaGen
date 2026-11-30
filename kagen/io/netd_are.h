@@ -11,11 +11,13 @@
 namespace kagen {
 class NetDAreFactory : public FileFormatFactory {
 public:
+    bool CanRead(GraphType type) const final { return type == GraphType::GRAPH; }
     std::vector<std::string> DefaultExtensions() const final {
         return {"netD"};
     }
 
-    std::unique_ptr<GraphReader> CreateReader(const InputGraphConfig& config, PEID rank, PEID size) const final;
+protected:
+    std::unique_ptr<GraphReader> CreateReaderImpl(const InputGraphConfig& config, PEID rank, PEID size) const final;
 };
 
 class NetDAreReader : public GraphReader {

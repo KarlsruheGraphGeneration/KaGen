@@ -6,6 +6,7 @@
 namespace kagen {
 class FileGraphFactory : public GeneratorFactory {
 public:
+    PGeneratorConfig NormalizeParameters(PGeneratorConfig config, PEID rank, PEID size, bool output) const final;
     std::unique_ptr<Generator> Create(const PGeneratorConfig& config, PEID rank, PEID size) const final;
 };
 
@@ -33,5 +34,17 @@ private:
     PEID size_;
 
     GraphFragment fragment_;
+};
+class FileHypergraphGenerator : public HypergraphGenerator {
+public:
+    FileHypergraphGenerator(const InputGraphConfig& config, PEID rank, PEID size);
+
+protected:
+    void GenerateCSR() final;
+
+private:
+    const InputGraphConfig& config_;
+    PEID rank_;
+    PEID size_;
 };
 } // namespace kagen

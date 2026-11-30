@@ -4,7 +4,19 @@
 #include "kagen/tools/converter.h"
 
 namespace kagen {
+PGeneratorConfig
+FileGraphFactory::NormalizeParameters(PGeneratorConfig config, PEID rank, PEID size, bool output) const {
+    config               = GeneratorFactory::NormalizeParameters(std::move(config), rank, size, output);
+    const auto required  = config.is_hypergraph ? std::optional{GraphType::HYPERGRAPH} : std::nullopt;
+    auto       reader    = CreateGraphReader(config.input_graph.format, config.input_graph, rank, size, required);
+    config.is_hypergraph = reader->Type() == GraphType::HYPERGRAPH;
+    return config;
+}
+
 std::unique_ptr<Generator> FileGraphFactory::Create(const PGeneratorConfig& config, PEID rank, PEID size) const {
+    if (config.is_hypergraph) {
+        return std::make_unique<FileHypergraphGenerator>(config.input_graph, rank, size);
+    }
     return std::make_unique<FileGraphGenerator>(config, rank, size);
 }
 
@@ -22,8 +34,8 @@ void FileGraphGenerator::GenerateCSR() {
 }
 
 void FileGraphGenerator::GenerateImpl(const GraphRepresentation representation) {
-    auto reader = CreateGraphReader(config_.input_graph.format, config_.input_graph, rank_, size_);
-    fragment_   = ReadGraphFragment(*reader, representation, config_.input_graph, rank_, size_);
+    auto reader = CreateGraphReader(config_.input_graph.format, config_.input_graph, rank_, size_, GraphType::GRAPH);
+    fragment_           = ReadGraphFragment(*reader, representation, config_.input_graph, rank_, size_);
 
     if (config_.input_graph.drop_vertex_weights) {
         fragment_.graph.vertex_weights.clear();
@@ -68,5 +80,18 @@ void FileGraphGenerator::FinalizeCSR(MPI_Comm comm) {
 
 bool FileGraphGenerator::Output() const {
     return !config_.quiet && rank_ == 0;
+}
+FileHypergraphGenerator::FileHypergraphGenerator(const InputGraphConfig& config, PEID rank, PEID size)
+    : config_(config), rank_(rank), size_(size) {}
+
+void FileHypergraphGenerator::GenerateCSR() {
+    auto reader = CreateGraphReader(config_.format, config_, rank_, size_, GraphType::HYPERGRAPH);
+    hypergraph_ = reader->ReadHypergraph(config_, rank_, size_);
+    if (config_.drop_vertex_weights) {
+        hypergraph_.vertex_weights.clear();
+    }
+    if (config_.drop_edge_weights) {
+        hypergraph_.hyperedge_weights.clear();
+    }
 }
 } // namespace kagen

@@ -24,26 +24,26 @@ private:
 
 class HmetisFactory : public FileFormatFactory {
 public:
+    bool CanWrite(GraphType) const final { return true; }
     std::vector<std::string> DefaultExtensions() const final {
         return {"hmetis"};
     }
 
-    std::unique_ptr<GraphWriter> CreateWriter(
+    std::unique_ptr<GraphWriter> CreateWriterImpl(
         const OutputGraphConfig& config, Graph& graph, GraphInfo info, const PEID rank, const PEID size) const final;
-    std::unique_ptr<GraphWriter> CreateHypergraphWriter(
+    std::unique_ptr<GraphWriter> CreateHypergraphWriterImpl(
         const OutputGraphConfig& config, const Hypergraph& hypergraph, GraphInfo info, PEID rank, PEID size) const final;
 };
 
 class DirectedHmetisFactory : public FileFormatFactory {
 public:
+    bool CanWrite(GraphType type) const final { return type == GraphType::GRAPH; }
     std::vector<std::string> DefaultExtensions() const final {
         return {"hmetis"};
     }
 
-    std::unique_ptr<GraphWriter> CreateWriter(
+    std::unique_ptr<GraphWriter> CreateWriterImpl(
         const OutputGraphConfig& config, Graph& graph, GraphInfo info, const PEID rank, const PEID size) const final;
-    std::unique_ptr<GraphWriter> CreateHypergraphWriter(
-        const OutputGraphConfig& config, const Hypergraph& hypergraph, GraphInfo info, PEID rank, PEID size) const final;
 };
 
 class HmetisEpWriter : public StandardGraphWriter {
@@ -58,11 +58,12 @@ protected:
 
 class HmetisEpFactory : public FileFormatFactory {
 public:
+    bool CanWrite(GraphType type) const final { return type == GraphType::GRAPH; }
     std::vector<std::string> DefaultExtensions() const final {
         return {"ep.hmetis"};
     }
 
-    std::unique_ptr<GraphWriter> CreateWriter(
+    std::unique_ptr<GraphWriter> CreateWriterImpl(
         const OutputGraphConfig& config, Graph& graph, GraphInfo info, const PEID rank, const PEID size) const final;
 };
 } // namespace kagen

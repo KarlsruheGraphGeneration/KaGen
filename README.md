@@ -192,6 +192,7 @@ To view the options of a specific graph generator, use:
 ```
 
 By default, the generated graph is written to a single file `out` (`-o` option) in DIMACS edge list format (`-f` option).
+Hypergraph generators default to hMetis output; explicitly selecting a graph-only format for a hypergraph is an error.
 Other output formats include:
 
 - `-f edgelist`: DIMACS edge list format (default)

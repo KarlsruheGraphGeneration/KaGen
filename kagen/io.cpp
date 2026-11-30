@@ -69,8 +69,9 @@ std::string GetExtension(const std::string& filename) {
 }
 } // namespace
 
-std::unique_ptr<GraphReader>
-CreateGraphReader(const std::string& filename, const InputGraphConfig& config, const PEID rank, const PEID size) {
+std::unique_ptr<GraphReader> CreateGraphReader(
+    const std::string& filename, const InputGraphConfig& config, const PEID rank, const PEID size,
+    std::optional<GraphType> required_type) {
     const std::string extension = GetExtension(filename);
     const auto&       factories = GetGraphFormatFactories();
 
@@ -89,7 +90,10 @@ CreateGraphReader(const std::string& filename, const InputGraphConfig& config, c
             ++candidates;
 
             if (extensions[priority] == extension) {
-                auto reader = factory->CreateReader(config, rank, size);
+                if ((!factory->CanRead(GraphType::GRAPH) && !factory->CanRead(GraphType::HYPERGRAPH))
+                    || (required_type && !factory->CanRead(*required_type)))
+                    continue;
+                auto reader = factory->CreateReader(config, rank, size, required_type);
                 if (reader != nullptr) {
                     return reader;
                 }
@@ -98,20 +102,29 @@ CreateGraphReader(const std::string& filename, const InputGraphConfig& config, c
     }
 
     std::stringstream error_msg;
-    error_msg << "no file format found for filename " << filename << " with file extension " << extension;
+    error_msg << "no compatible reader for filename " << filename << " with file extension " << extension;
+    if (required_type == GraphType::HYPERGRAPH)
+        error_msg << ": hypergraph input is not supported";
     throw IOError(error_msg.str());
 }
 
-std::unique_ptr<GraphReader>
-CreateGraphReader(const FileFormat format, const InputGraphConfig& config, const PEID rank, const PEID size) {
+std::unique_ptr<GraphReader> CreateGraphReader(
+    const FileFormat format, const InputGraphConfig& config, const PEID rank, const PEID size,
+    std::optional<GraphType> required_type) {
     if (format == FileFormat::EXTENSION) {
-        return CreateGraphReader(config.filename, config, rank, size);
+        return CreateGraphReader(config.filename, config, rank, size, required_type);
     }
 
     const auto& factories = GetGraphFormatFactories();
     const auto  it        = factories.find(format);
     if (it != factories.end()) {
-        auto reader = (*it).second->CreateReader(config, rank, size);
+        if (required_type && !it->second->CanRead(*required_type)) {
+            std::stringstream error;
+            error << "input format " << format << " does not support reading "
+                  << (*required_type == GraphType::HYPERGRAPH ? "hypergraphs" : "graphs");
+            throw IOError(error.str());
+        }
+        auto reader = (*it).second->CreateReader(config, rank, size, required_type);
         if (reader != nullptr) {
             return reader;
         }
@@ -120,6 +133,45 @@ CreateGraphReader(const FileFormat format, const InputGraphConfig& config, const
     std::stringstream error_msg;
     error_msg << "file format " << format << " not available for reading";
     throw IOError(error_msg.str());
+}
+
+void ValidateOutputFormats(const OutputGraphConfig& config, const GraphType type) {
+    for (const auto format: config.formats) {
+        if (!GetGraphFormatFactory(format)->CanWrite(type)) {
+            if (format == FileFormat::HMETIS_DIRECTED && type == GraphType::HYPERGRAPH) {
+                throw IOError("hmetis-directed does not support hypergraphs; use hmetis instead");
+            }
+            std::stringstream error;
+            error << "output format " << format << " does not support writing "
+                  << (type == GraphType::HYPERGRAPH ? "hypergraphs" : "graphs");
+            if (type == GraphType::HYPERGRAPH) {
+                error << "; choose hmetis (or coordinates/noop)";
+            }
+            throw IOError(error.str());
+        }
+    }
+}
+
+void ValidateIOConfiguration(PGeneratorConfig& config, const PEID rank, const PEID size) {
+    switch (config.generator) {
+        case GeneratorType::H_GNM:
+        case GeneratorType::H_GNP:
+        case GeneratorType::HRGG_2D:
+        case GeneratorType::H_RHG:
+        case GeneratorType::CIGAM:
+            config.is_hypergraph = true;
+            break;
+        case GeneratorType::FILE: {
+            const auto required = config.is_hypergraph ? std::optional{GraphType::HYPERGRAPH} : std::nullopt;
+            auto       reader = CreateGraphReader(config.input_graph.format, config.input_graph, rank, size, required);
+            config.is_hypergraph = reader->Type() == GraphType::HYPERGRAPH;
+            break;
+        }
+        default:
+            if (config.is_hypergraph)
+                throw IOError("selected graph generator does not produce hypergraphs");
+    }
+    ValidateOutputFormats(config.output_graph, config.is_hypergraph ? GraphType::HYPERGRAPH : GraphType::GRAPH);
 }
 
 namespace {
@@ -196,10 +248,8 @@ GraphFragment ReadGraphFragment(
         }
     }
 
-    return {
-        reader.Read(from, to_node, to_edge, actual_representation),
-        reader.Deficits(),
-    };
+    auto graph = reader.Read(from, to_node, to_edge, actual_representation);
+    return {std::move(graph), reader.Deficits()};
 }
 
 Graph FinalizeGraphFragment(GraphFragment fragment, const bool output, MPI_Comm comm) {
@@ -231,14 +281,6 @@ Graph FinalizeGraphFragment(GraphFragment fragment, const bool output, MPI_Comm 
     }
 
     return std::move(fragment.graph);
-}
-
-void ValidateHypergraphOutputFormats(const OutputGraphConfig& config) {
-    for (const auto format: config.formats) {
-        if (format == FileFormat::HMETIS_DIRECTED) {
-            throw IOError("hmetis-directed does not support hypergraphs; use hmetis instead");
-        }
-    }
 }
 
 void WriteGraph(GraphWriter& writer, const OutputGraphConfig& config, const bool output, MPI_Comm comm) {
