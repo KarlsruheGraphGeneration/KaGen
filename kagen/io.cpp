@@ -247,9 +247,15 @@ void WriteGraph(GraphWriter& writer, const OutputGraphConfig& config, const bool
 
     const std::string filename = config.distributed ? config.filename + "." + std::to_string(rank) : config.filename;
 
-    // Overwrite file if it already exists
-    if (rank == 0) {
-        std::ofstream out(filename);
+    // Each rank owns its fragment. Only rank zero creates the shared output file.
+    bool opened = true;
+    if (config.distributed || rank == 0) {
+        const std::ofstream out(filename);
+        opened = static_cast<bool>(out);
+    }
+    MPI_Allreduce(MPI_IN_PLACE, &opened, 1, MPI_C_BOOL, MPI_LAND, comm);
+    if (!opened) {
+        throw IOError("cannot open output for " + config.filename);
     }
 
     if (config.distributed) {
@@ -258,12 +264,12 @@ void WriteGraph(GraphWriter& writer, const OutputGraphConfig& config, const bool
         // systems
 
         if (output) {
-            std::cout << "Writing graph to [" << filename << ".0";
+            std::cout << "Writing graph to [" << config.filename << ".0";
             if (size > 2) {
                 std::cout << ", ...";
             }
             if (size > 1) {
-                std::cout << ", " << filename << "." << size - 1;
+                std::cout << ", " << config.filename << "." << size - 1;
             }
             std::cout << "] ... " << std::flush;
         }
