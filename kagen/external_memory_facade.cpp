@@ -488,6 +488,7 @@ GenerateChunks(PGeneratorConfig config, const std::vector<SInt>& vertex_distribu
             local_info.local_n += graph.NumberOfLocalVertices();
             local_info.has_vertex_weights |= !graph.vertex_weights.empty();
             local_info.local_m += graph.NumberOfLocalHyperedges();
+            local_info.local_pins += graph.NumberOfLocalPins();
             local_info.has_edge_weights |= !graph.hyperedge_weights.empty();
 
             if (output_info) {
@@ -688,6 +689,7 @@ void GenerateExternalMemoryToDisk(PGeneratorConfig config, MPI_Comm comm) {
                         using Result = std::decay_t<decltype(result)>;
                         if constexpr (std::is_same_v<Result, Hypergraph>) {
                             pass_info.local_m = result.NumberOfLocalHyperedges();
+                            pass_info.local_pins = result.NumberOfLocalPins();
                         } else {
                             pass_info.local_m = result.NumberOfLocalEdges();
                         }

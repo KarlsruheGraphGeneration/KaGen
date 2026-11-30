@@ -96,6 +96,8 @@ struct GraphInfo {
     SInt local_m            = 0;
     SInt global_n           = 0;
     SInt global_m           = 0;
+    SInt local_pins         = 0;
+    SInt global_pins        = 0;
     SInt offset_n           = 0;
     SInt offset_m           = 0;
     bool has_vertex_weights = false;

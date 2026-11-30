@@ -919,6 +919,7 @@ For hypergraphs, checks incidence arrays, vertex IDs, duplicate pins and model-s
   - binary-edgelist: binary file containing the generated edges
   - metis:           format used by METIS
   - hmetis:          format used by hMETIS
+  - zoltan:          native hypergraph text format used by Zoltan (.hg)
   - parhip:          binary format used by ParHIP
   - dot:             GraphViz format
   - xtrapulp:        format used by XtraPuLP

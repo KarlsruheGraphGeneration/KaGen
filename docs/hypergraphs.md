@@ -24,18 +24,17 @@ There is no public binary hypergraph format.
 ## Reader/writer compatibility
 
 KaGen checks every selected output format before generation, temporary buffering,
-or opening/truncating output files. Native hypergraphs may be written using `hmetis`;
+or opening/truncating output files. Native hypergraphs may be written using `hmetis` or `zoltan`;
 `coordinates` is allowed for coordinate output, and `noop` discards output.
 Graph-only formats (including `hmetis-directed` and the experimental graph-conversion
 writers) are rejected for hypergraph generators or hypergraph readers. A single
 unsupported entry rejects the entire output-format list, including in external-memory mode.
 
 The factory APIs also check compatibility. Factories advertise `CanRead(GraphType)`
-and `CanWrite(GraphType)` and implement the protected `CreateReaderImpl` /
-`CreateWriterImpl` hooks. Public `CreateReader` / `CreateWriter` calls validate these
-capabilities. Readers declare the kind of incidence they return through `Type()`;
-output type is also checked against actual data and global MPI metadata, so an empty
-rank cannot accidentally select a graph-only writer for a distributed hypergraph.
+and `CanWrite(GraphType)`. Public `CreateReader`, `CreateWriter` and
+`CreateHypergraphWriter` calls check those capabilities. Readers declare the kind
+of incidence they return through `Type()`. Writer dispatch uses the result type,
+including on ranks that own no hyperedges.
 
 `CreateGraphReader(..., GraphType::HYPERGRAPH)` explicitly requires a hypergraph
 reader and errors before opening a graph-only input format. The `hmetis` reader
@@ -95,6 +94,43 @@ fragments and can reference vertices owned by other ranks.
 Native weighted input/output also works through external-memory buffering; those
 temporary buffers are private implementation files, not a public binary format.
 Generated weights and permutations remain outside this change.
+
+## Zoltan text output
+
+Select `-f zoltan` to write the `.hg` format consumed by Zoltan's `zdrive` with
+`File Type = hypergraph`. Its layout is defined by the official
+[`HG_readfile` implementation](https://github.com/sandialabs/Zoltan/blob/main/src/driver/dr_hg_readfile.c).
+The [driver documentation](https://sandialabs.github.io/Zoltan/dev_html/dev_driver.html)
+describes running `zdrive`.
+
+```sh
+mpirun -np 4 build/app/KaGen -f zoltan -o output.hg file \
+  --filename input.hgr --input-format hmetis
+```
+
+For at least two vertices, the header is `n m pins NM`: `N` and `M` are separate
+single-digit vertex/hyperedge weight dimensions (`00`, `01`, `10`, or `11`).
+Each of the next `m` lines contains an optional hyperedge weight followed by the
+one-based vertex IDs of its pins. Optional vertex weights follow, one per line.
+For zero or one vertex, the writer uses the reader's explicit one-based PaToH
+header (`1 n m pins code`), avoiding its automatic format-detection ambiguity.
+Isolated vertices, empty hyperedges, supplied scalar weights and expanded
+compressed ranges are preserved. Pin counts include range expansion.
+
+This file layout lists vertices per hyperedge. Zoltan also accepts
+[`ZOLTAN_COMPRESSED_VERTEX`](https://sandialabs.github.io/Zoltan/ug_html/ug_query_lb.html)
+through its callback API; that is a separate vertex-to-incident-hyperedge memory
+representation, not this `.hg` file layout. No transpose or reverse incidence
+structure is needed for `.hg` output.
+
+The writer supports shared-file output and external-memory buffering. Per-rank
+output uses local hyperedge/pin counts and the global vertex domain; select
+`--output-header always` for self-contained files. As with native hMetis output,
+vertex-weighted per-rank output with multiple ranks is rejected.
+The reference `.hg` reader stores counts/vertex IDs in `int`, so output exceeding
+`INT_MAX` vertices or pins, or `INT_MAX - 1` hyperedges, is rejected. It reads weights as `float`,
+so consumers may round large integer weights even though the file preserves the
+integer text. This addition provides a hypergraph-only writer, not a Zoltan reader.
 
 ## Names and syntax
 

@@ -102,8 +102,8 @@ TEST(IOCompatibility, EveryRegisteredWriterDeclaresHypergraphSupport) {
     info.global_n = 4;
     info.global_m = 1;
     for (const auto& [format, factory]: GetGraphFormatFactories()) {
-        const bool supported =
-            format == FileFormat::HMETIS || format == FileFormat::COORDINATES || format == FileFormat::NOOP;
+        const bool supported = format == FileFormat::HMETIS || format == FileFormat::ZOLTAN
+                               || format == FileFormat::COORDINATES || format == FileFormat::NOOP;
         EXPECT_EQ(factory->CanWrite(GraphType::HYPERGRAPH), supported) << format;
         if (supported)
             EXPECT_NO_THROW(factory->CreateHypergraphWriter(config, graph, info, 0, 1)) << format;

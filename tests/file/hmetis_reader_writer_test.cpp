@@ -370,3 +370,159 @@ TEST_F(HmetisIOTest, RejectsMissingWeights) {
         EXPECT_THROW(factory->CreateHypergraphWriter(config, broken, info, rank, size), IOError);
     }
 }
+
+namespace {
+std::string ReadText(const std::string& path) {
+    std::ifstream in(path);
+    return std::string(std::istreambuf_iterator<char>(in), {});
+}
+} // namespace
+
+TEST_F(HmetisIOTest, ZoltanFormatIsWriteOnlyAndRequiresNativeHyperedges) {
+    EXPECT_EQ(GetOutputFormatMap().at("zoltan"), FileFormat::ZOLTAN);
+    EXPECT_EQ(GetInputFormatMap().count("zoltan"), 0);
+    const auto& factory = GetGraphFormatFactory(FileFormat::ZOLTAN);
+    EXPECT_EQ(factory->DefaultExtensions(), (std::vector<std::string>{"hg"}));
+    EXPECT_TRUE(factory->CanWrite(GraphType::HYPERGRAPH));
+    EXPECT_FALSE(factory->CanWrite(GraphType::GRAPH));
+    EXPECT_FALSE(factory->CanRead(GraphType::HYPERGRAPH));
+    Graph graph;
+    graph.vertex_range   = {0, 1};
+    graph.representation = GraphRepresentation::CSR;
+    GraphInfo info;
+    EXPECT_THROW(factory->CreateWriter({}, graph, info, rank, size), IOError);
+    EXPECT_THROW(factory->CreateReader({}, rank, size), IOError);
+}
+
+TEST_F(HmetisIOTest, ZoltanSharedOutputMatchesDocumentedLayoutForAllWeights) {
+    const auto output = (directory / "output.hg").string();
+    for (const int format: {0, 1, 10, 11}) {
+        auto      graph = Distributed(Put(Tiny(format)));
+        GraphInfo info(graph, MPI_COMM_WORLD);
+        EXPECT_EQ(info.global_pins, 12);
+        EXPECT_EQ(info.local_pins, graph.NumberOfLocalPins());
+        Write(graph, output, {}, FileFormat::ZOLTAN);
+        // IBM .hg: n m pins followed by TWO weight-dimension digits, then
+        // the same hyperedge rows and vertex weights as the hMetis fixture.
+        const auto hmetis   = Tiny(format);
+        const auto expected = "7 4 12 " + std::to_string(format / 10) + std::to_string(format % 10) + "\n"
+                              + hmetis.substr(hmetis.find('\n') + 1);
+        // Tiny() adds a trailing space to pin rows; compare tokens per line.
+        std::istringstream actual_lines(ReadText(output)), expected_lines(expected);
+        std::string        actual, wanted;
+        while (std::getline(expected_lines, wanted)) {
+            ASSERT_TRUE(std::getline(actual_lines, actual));
+            while (!wanted.empty() && wanted.back() == ' ')
+                wanted.pop_back();
+            EXPECT_EQ(actual, wanted);
+        }
+        EXPECT_FALSE(std::getline(actual_lines, actual));
+    }
+}
+
+TEST_F(HmetisIOTest, ZoltanCountsExpandedRangesAndPreservesEmptyHyperedges) {
+    Hypergraph graph;
+    graph.vertex_range            = ComputeRange(5, size, rank);
+    graph.hyperedge_offsets       = {0};
+    graph.hyperedge_range_offsets = {0};
+    if (rank == 0) {
+        graph.hyperedge_offsets       = {0, 1, 1};
+        graph.hyperedge_pins          = {4};
+        graph.hyperedge_range_offsets = {0, 1, 1};
+        graph.hyperedge_ranges        = {{0, 3}};
+    }
+    const auto output = (directory / "ranges.hg").string();
+    Write(graph, output, {}, FileFormat::ZOLTAN);
+    EXPECT_EQ(ReadText(output), "5 2 4 00\n5 1 2 3\n\n");
+}
+
+TEST_F(HmetisIOTest, ZoltanExplicitBaseHandlesZeroAndOneVertex) {
+    const auto output = (directory / "small.hg").string();
+    for (const SInt n: {0, 1}) {
+        Hypergraph graph;
+        graph.vertex_range      = ComputeRange(n, size, rank);
+        graph.hyperedge_offsets = {0};
+        if (rank == 0) {
+            graph.hyperedge_offsets = n == 0 ? HyperedgeOffsets{0, 0} : HyperedgeOffsets{0, 1};
+            if (n == 1)
+                graph.hyperedge_pins = {0};
+        }
+        Write(graph, output, {}, FileFormat::ZOLTAN);
+        EXPECT_EQ(ReadText(output), n == 0 ? "1 0 1 0 0\n\n" : "1 1 1 1 0\n1\n");
+    }
+    auto graph = Distributed(Put("1 1 11\n7 1\n3\n"));
+    Write(graph, output, {}, FileFormat::ZOLTAN);
+    EXPECT_EQ(ReadText(output), "1 1 1 1 3\n7 1\n3\n");
+}
+
+TEST_F(HmetisIOTest, ZoltanDistributedFilesUseLocalCountsAndGlobalVertexDomain) {
+    auto              graph = Distributed(Put(Tiny(1)));
+    OutputGraphConfig config;
+    config.distributed = true;
+    config.header      = OutputHeader::ALWAYS;
+    const auto output  = (directory / "part.hg").string();
+    for (int repetition = 0; repetition < 2; ++repetition) {
+        Write(graph, output, config, FileFormat::ZOLTAN);
+        std::istringstream in(ReadText(output + "." + std::to_string(rank)));
+        SInt               n, m, pins;
+        std::string        format;
+        ASSERT_TRUE(in >> n >> m >> pins >> format);
+        EXPECT_EQ(n, 7);
+        EXPECT_EQ(m, graph.NumberOfLocalHyperedges());
+        EXPECT_EQ(pins, graph.NumberOfLocalPins());
+        EXPECT_EQ(format, "01");
+        for (SInt e = 0; e < m; ++e) {
+            SSInt weight;
+            ASSERT_TRUE(in >> weight);
+            EXPECT_EQ(weight, graph.hyperedge_weights[e]);
+            for (SInt p = graph.hyperedge_offsets[e]; p < graph.hyperedge_offsets[e + 1]; ++p) {
+                SInt pin;
+                ASSERT_TRUE(in >> pin);
+                EXPECT_EQ(pin, graph.hyperedge_pins[p] + 1);
+            }
+        }
+        std::string extra;
+        EXPECT_FALSE(in >> extra);
+    }
+    if (size > 1) {
+        auto      weighted = Distributed(Put(Tiny(11)));
+        GraphInfo info(weighted, MPI_COMM_WORLD);
+        EXPECT_THROW(
+            GetGraphFormatFactory(FileFormat::ZOLTAN)->CreateHypergraphWriter(config, weighted, info, rank, size), IOError);
+    }
+}
+
+TEST_F(HmetisIOTest, ZoltanExternalBuffersPreserveGlobalPinCountAndWeights) {
+    const auto       path   = Put(Tiny(11));
+    const auto       output = (directory / "external.hg").string();
+    PGeneratorConfig config;
+    config.generator              = GeneratorType::FILE;
+    config.quiet                  = true;
+    config.n                      = 7;
+    config.external.num_chunks    = 4;
+    config.external.tmp_directory = directory.string();
+    config.input_graph.filename   = path;
+    config.input_graph.format     = FileFormat::HMETIS;
+    config.output_graph.filename  = output;
+    config.output_graph.formats   = {FileFormat::ZOLTAN};
+    GenerateExternalMemoryToDisk(config, MPI_COMM_WORLD);
+    std::string expected = "7 4 12 11\n2 1 2\n3 1 7 5 6\n8 5 6 4\n7 2 3 4\n5\n1\n8\n7\n3\n9\n3\n";
+    EXPECT_EQ(ReadText(output), expected);
+}
+
+TEST_F(HmetisIOTest, ZoltanRejectsCountsBeyondReferenceReaderLimits) {
+    Hypergraph graph;
+    graph.vertex_range      = {0, 0};
+    graph.hyperedge_offsets = {0};
+    GraphInfo info;
+    const auto& factory   = GetGraphFormatFactory(FileFormat::ZOLTAN);
+    const SInt  too_large = static_cast<SInt>(std::numeric_limits<int>::max()) + 1;
+    info.global_n         = too_large;
+    EXPECT_THROW(factory->CreateHypergraphWriter({}, graph, info, rank, size), IOError);
+    info.global_n = 0;
+    info.global_m = too_large - 1; // The reference reader also allocates m + 1 offsets.
+    EXPECT_THROW(factory->CreateHypergraphWriter({}, graph, info, rank, size), IOError);
+    info.global_m    = 0;
+    info.global_pins = too_large;
+    EXPECT_THROW(factory->CreateHypergraphWriter({}, graph, info, rank, size), IOError);
+}

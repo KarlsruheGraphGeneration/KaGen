@@ -13,8 +13,9 @@ bool ValidOffsets(const std::vector<SInt>& offsets, std::size_t size) {
 } // namespace
 
 HmetisHypergraphWriter::HmetisHypergraphWriter(
-    const OutputGraphConfig& config, const Hypergraph& hypergraph, const GraphInfo info, const PEID rank, const PEID size)
-    : GraphWriter(config, info, rank, size), hypergraph_(hypergraph) {
+    const OutputGraphConfig& config, const Hypergraph& hypergraph, const GraphInfo info, const PEID rank, const PEID size,
+    const bool canonicalize_pins)
+    : GraphWriter(config, info, rank, size), hypergraph_(hypergraph), canonicalize_pins_(canonicalize_pins) {
     const auto m = hypergraph_.NumberOfLocalHyperedges();
     if (!ValidOffsets(hypergraph_.hyperedge_offsets, hypergraph_.hyperedge_pins.size())
         || !ValidOffsets(hypergraph_.hyperedge_range_offsets, hypergraph_.hyperedge_ranges.size())
@@ -89,13 +90,16 @@ void HmetisHypergraphWriter::WriteBody(const std::string& filename) {
                 intervals.push_back(hypergraph_.hyperedge_ranges[r]);
             }
         }
-        // Merge explicit pins and ranges before expanding them into the output record.
-        std::sort(intervals.begin(), intervals.end(), [](const auto& lhs, const auto& rhs) {
-            return lhs.begin < rhs.begin;
-        });
+        if (canonicalize_pins_) {
+            // Merge explicit pins and ranges before expanding them into the output record.
+            std::sort(intervals.begin(), intervals.end(), [](const auto& lhs, const auto& rhs) {
+                return lhs.begin < rhs.begin;
+            });
+        }
         SInt emitted_end = 0;
         for (const auto [begin, end]: intervals) {
-            for (SInt pin = std::max(begin, emitted_end); pin < end; ++pin) {
+            const auto first_pin = canonicalize_pins_ ? std::max(begin, emitted_end) : begin;
+            for (SInt pin = first_pin; pin < end; ++pin) {
                 write_pin(pin);
             }
             emitted_end = std::max(emitted_end, end);

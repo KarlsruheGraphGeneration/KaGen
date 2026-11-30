@@ -52,6 +52,7 @@ std::unordered_map<std::string, FileFormat> GetOutputFormatMap() {
         {"plain-edgelist", FileFormat::PLAIN_EDGE_LIST},
         {"metis", FileFormat::METIS},
         {"hmetis", FileFormat::HMETIS},
+        {"zoltan", FileFormat::ZOLTAN},
         {"hmetis-directed", FileFormat::HMETIS_DIRECTED},
         {"dot", FileFormat::DOT},
         {"dot-directed", FileFormat::DOT_DIRECTED},
@@ -105,6 +106,9 @@ std::ostream& operator<<(std::ostream& out, FileFormat output_format) {
 
         case FileFormat::HMETIS:
             return out << "hmetis";
+
+        case FileFormat::ZOLTAN:
+            return out << "zoltan";
 
         case FileFormat::HMETIS_DIRECTED:
             return out << "hmetis-directed";

@@ -34,15 +34,19 @@ private:
 
 class HmetisHypergraphWriter : public GraphWriter {
 public:
-    HmetisHypergraphWriter(const OutputGraphConfig& config, const Hypergraph& hypergraph, GraphInfo info, PEID rank, PEID size);
+    HmetisHypergraphWriter(const OutputGraphConfig& config, const Hypergraph& hypergraph, GraphInfo info, PEID rank, PEID size,
+        bool canonicalize_pins = true);
     bool Write(int pass, const std::string& filename) final;
 
+protected:
+    virtual void WriteHeader(const std::string& filename);
+    const Hypergraph& hypergraph_;
+
 private:
-    void WriteHeader(const std::string& filename);
     void WriteBody(const std::string& filename);
     void WriteFooter(const std::string& filename);
 
-    const Hypergraph& hypergraph_;
+    bool canonicalize_pins_;
 };
 
 } // namespace kagen

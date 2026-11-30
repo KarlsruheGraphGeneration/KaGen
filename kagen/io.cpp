@@ -9,6 +9,7 @@
 #include "kagen/io/metis.h"
 #include "kagen/io/netd_are.h"
 #include "kagen/io/parhip.h"
+#include "kagen/io/zoltan.h"
 #include "kagen/kagen.h"
 #include "kagen/tools/postprocessor.h"
 #include "kagen/tools/utils.h"
@@ -31,6 +32,7 @@ const std::unordered_map<FileFormat, std::unique_ptr<FileFormatFactory>>& GetGra
         factories[FileFormat::XTRAPULP]                    = std::make_unique<XtrapulpFactory>();
         factories[FileFormat::METIS]                       = std::make_unique<MetisFactory>();
         factories[FileFormat::HMETIS]                      = std::make_unique<HmetisFactory>();
+        factories[FileFormat::ZOLTAN]                      = std::make_unique<ZoltanFactory>();
         factories[FileFormat::HMETIS_DIRECTED]             = std::make_unique<DirectedHmetisFactory>();
         factories[FileFormat::DOT]                         = std::make_unique<DotFactory>();
         factories[FileFormat::DOT_DIRECTED]                = std::make_unique<DirectedDotFactory>();
@@ -145,7 +147,7 @@ void ValidateOutputFormats(const OutputGraphConfig& config, const GraphType type
             error << "output format " << format << " does not support writing "
                   << (type == GraphType::HYPERGRAPH ? "hypergraphs" : "graphs");
             if (type == GraphType::HYPERGRAPH) {
-                error << "; choose hmetis (or coordinates/noop)";
+                error << "; choose hmetis or zoltan (or coordinates/noop)";
             }
             throw IOError(error.str());
         }

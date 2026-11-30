@@ -8,10 +8,11 @@
 
 namespace kagen {
 namespace {
-GraphInfo LocalGraphInfo(SInt n, SInt m, bool has_vertex_weights, bool has_edge_weights) {
+GraphInfo LocalGraphInfo(SInt n, SInt m, bool has_vertex_weights, bool has_edge_weights, SInt pins = 0) {
     GraphInfo info;
     info.local_n = n;
     info.local_m = m;
+    info.local_pins = pins;
     info.has_vertex_weights = has_vertex_weights;
     info.has_edge_weights = has_edge_weights;
     return info;
@@ -26,17 +27,19 @@ GraphInfo::GraphInfo(const Graph& graph, MPI_Comm comm)
 GraphInfo::GraphInfo(const Hypergraph& hypergraph, MPI_Comm comm)
     : GraphInfo(LocalGraphInfo(
           hypergraph.NumberOfLocalVertices(), hypergraph.NumberOfLocalHyperedges(), !hypergraph.vertex_weights.empty(),
-          !hypergraph.hyperedge_weights.empty()), comm) {}
+          !hypergraph.hyperedge_weights.empty(), hypergraph.NumberOfLocalPins()), comm) {}
 
 GraphInfo::GraphInfo(const GraphInfo& local, MPI_Comm comm)
     : local_n(local.local_n),
       local_m(local.local_m),
       global_n(local.global_n),
       global_m(local.global_m),
+      local_pins(local.local_pins),
       has_vertex_weights(local.has_vertex_weights),
       has_edge_weights(local.has_edge_weights) {
     MPI_Allreduce(&local_n, &global_n, 1, KAGEN_MPI_SINT, MPI_SUM, comm);
     MPI_Allreduce(&local_m, &global_m, 1, KAGEN_MPI_SINT, MPI_SUM, comm);
+    MPI_Allreduce(&local_pins, &global_pins, 1, KAGEN_MPI_SINT, MPI_SUM, comm);
     MPI_Exscan(&local_n, &offset_n, 1, KAGEN_MPI_SINT, MPI_SUM, comm);
     MPI_Exscan(&local_m, &offset_m, 1, KAGEN_MPI_SINT, MPI_SUM, comm);
     MPI_Allreduce(MPI_IN_PLACE, &has_vertex_weights, 1, MPI_C_BOOL, MPI_LOR, comm);
