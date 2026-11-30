@@ -46,7 +46,7 @@ public:
 };
 
 template <typename BigInt>
-class HyperGNP final : public virtual Generator, private CSROnlyGenerator {
+class HyperGNP final : public HypergraphGenerator {
 public:
     HyperGNP(const PGeneratorConfig& config, PEID rank, PEID size);
 

@@ -150,9 +150,8 @@ void HyperGNM<BigInt>::GenerateCSR() {
         }
     }
 
-    graph_.hyperedge_offsets.reserve(expected_local_edges + 1);
-    graph_.hyperedge_pins.reserve(expected_local_pins);
-    graph_.hyperedge_offsets.push_back(0);
+    hypergraph_.hyperedge_offsets.reserve(expected_local_edges + 1);
+    hypergraph_.hyperedge_pins.reserve(expected_local_pins);
 
     GenerateHyperedgesFromPlan(plan);
 
@@ -381,7 +380,7 @@ void HyperGNM<BigInt>::SampleHyperedgeInto(
 template <typename BigInt>
 bool HyperGNM<BigInt>::TryPushHyperedge(const std::vector<SInt>& pins, HyperedgeSeenSet& local_seen) {
     if (config_.allow_duplicates || local_seen.insert(FingerprintPins(pins)).second) {
-        PushUncompressedHyperedge(graph_, memory_stats_, pins);
+        PushUncompressedHyperedge(hypergraph_, memory_stats_, pins);
         return true;
     }
 
@@ -465,7 +464,7 @@ HGNMLocalGenerationRange
 HyperGNM<BigInt>::PrepareLocalGenerationRange(const SInt hyperedge_size, const SInt m_k, const SInt partition_id) {
     if (!config_.approx) {
         ExactFixedCountHyperedgeGenerator<BigInt> exact_generator(
-            config_, partition_id, config_.k, rng_, mersenne_, graph_, memory_stats_, floyd_scratch_,
+            config_, partition_id, config_.k, rng_, mersenne_, hypergraph_, memory_stats_, floyd_scratch_,
             debug_logger_ ? &*debug_logger_ : nullptr, &next_debug_hyperedge_id_
 #ifdef KAGEN_ENABLE_HYPER_INSTRUMENTATION
             ,
@@ -506,7 +505,7 @@ void HyperGNM<BigInt>::GenerateHyperedgesOfSize(
 
     if (!data.use_approx) {
         ExactFixedCountHyperedgeGenerator<BigInt> exact_generator(
-            config_, partition_id, config_.k, rng_, mersenne_, graph_, memory_stats_, floyd_scratch_,
+            config_, partition_id, config_.k, rng_, mersenne_, hypergraph_, memory_stats_, floyd_scratch_,
             debug_logger_ ? &*debug_logger_ : nullptr, &next_debug_hyperedge_id_
 #ifdef KAGEN_ENABLE_HYPER_INSTRUMENTATION
             ,

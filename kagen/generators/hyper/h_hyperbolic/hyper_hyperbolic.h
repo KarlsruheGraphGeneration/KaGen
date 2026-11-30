@@ -41,7 +41,7 @@ template <typename Double>
 class HyperbolicGeometryPolicy;
 
 template <typename Double>
-class Hyper_Hyperbolic : public virtual Generator, private CSROnlyGenerator {
+class Hyper_Hyperbolic : public HypergraphGenerator {
     friend class HyperbolicGeometryPolicy<Double>;
 
 public:
@@ -372,7 +372,7 @@ void Hyper_Hyperbolic<Double>::FinalizeCSR(MPI_Comm comm) {
         return;
     }
 
-    const SInt local_pins                 = static_cast<SInt>(graph_.hyperedge_pins.size());
+    const SInt local_pins                 = static_cast<SInt>(hypergraph_.hyperedge_pins.size());
     const SInt local_max_hyperedge_pins   = local_memory_stats_.max_pins_per_hyperedge;
     const SInt local_max_hyperedge_ranges = local_memory_stats_.max_ranges_per_hyperedge;
 

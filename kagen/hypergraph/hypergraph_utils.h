@@ -6,25 +6,6 @@
 #include "kagen/tools/rng_wrapper.h"
 
 namespace kagen {
-inline bool IsHypergraph(const Graph& graph) {
-    return !graph.hyperedge_offsets.empty() || !graph.hyperedge_pins.empty();
-}
-
-inline SInt NumberOfLocalHyperedges(Graph& graph) {
-    if (!graph.hyperedge_offsets.empty()) {
-        return static_cast<SInt>(graph.hyperedge_offsets.size() - 1);
-    }
-
-    if (!graph.hyperedge_range_offsets.empty()) {
-        return static_cast<SInt>(graph.hyperedge_range_offsets.size() - 1);
-    }
-
-    return 0;
-}
-
-inline SInt NumberOfLocalPins(const Graph& graph) {
-    return static_cast<SInt>(graph.hyperedge_pins.size());
-}
 /**
  * Checks ```random_radius`` flag of @link PGeneratorConfig
  */

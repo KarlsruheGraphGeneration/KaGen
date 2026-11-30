@@ -18,7 +18,7 @@ namespace kagen::testing {
 
 using ExpandedHypergraph = std::vector<std::vector<SInt>>;
 
-inline ExpandedHypergraph ExpandLocalHypergraph(const Graph& graph) {
+inline ExpandedHypergraph ExpandLocalHypergraph(const Hypergraph& graph) {
     const SInt num_hyperedges = graph.NumberOfLocalHyperedges();
 
     ExpandedHypergraph hyperedges(static_cast<std::size_t>(num_hyperedges));
@@ -70,7 +70,7 @@ struct HypergraphStats {
     double variance_size = 0.0;
 };
 
-inline std::vector<SInt> HyperedgeSizes(const Graph& graph) {
+inline std::vector<SInt> HyperedgeSizes(const Hypergraph& graph) {
     const auto hyperedges = ExpandLocalHypergraph(graph);
 
     std::vector<SInt> sizes;
@@ -84,7 +84,7 @@ inline std::vector<SInt> HyperedgeSizes(const Graph& graph) {
     return sizes;
 }
 
-inline HypergraphStats ComputeHypergraphStats(const Graph& graph, const SInt num_vertices) {
+inline HypergraphStats ComputeHypergraphStats(const Hypergraph& graph, const SInt num_vertices) {
     HypergraphStats stats;
 
     stats.num_vertices = num_vertices;
@@ -125,7 +125,7 @@ inline HypergraphStats ComputeHypergraphStats(const Graph& graph, const SInt num
     return stats;
 }
 
-inline void ValidateHypergraphStructure(const Graph& graph, const SInt num_vertices, const SInt expected_hyperedges) {
+inline void ValidateHypergraphStructure(const Hypergraph& graph, const SInt num_vertices, const SInt expected_hyperedges) {
     ASSERT_FALSE(graph.hyperedge_offsets.empty());
 
     ASSERT_EQ(graph.hyperedge_offsets.front(), 0);
@@ -159,7 +159,7 @@ inline void ValidateHypergraphStructure(const Graph& graph, const SInt num_verti
     }
 }
 
-inline void ValidateNoDuplicatePins(const Graph& graph) {
+inline void ValidateNoDuplicatePins(const Hypergraph& graph) {
     const auto hyperedges = ExpandLocalHypergraph(graph);
 
     for (std::size_t e = 0; e < hyperedges.size(); ++e) {
@@ -171,7 +171,7 @@ inline void ValidateNoDuplicatePins(const Graph& graph) {
     }
 }
 
-inline void ValidateSizeBounds(const Graph& graph, const SInt lower, const SInt upper) {
+inline void ValidateSizeBounds(const Hypergraph& graph, const SInt lower, const SInt upper) {
     const auto sizes = HyperedgeSizes(graph);
 
     for (const SInt size: sizes) {
@@ -189,7 +189,7 @@ inline void ExpectNearRelative(const double actual, const double expected, const
     EXPECT_NEAR(actual, expected, tolerance);
 }
 
-inline ExpandedHypergraph GatherHypergraph(const Graph& local_graph) {
+inline ExpandedHypergraph GatherHypergraph(const Hypergraph& local_graph) {
     const ExpandedHypergraph local_hyperedges = ExpandLocalHypergraph(local_graph);
 
     //
@@ -322,7 +322,7 @@ inline ExpandedHypergraph GatherHypergraph(const Graph& local_graph) {
 }
 
 template <typename Factory>
-Graph GenerateHypergraph(PGeneratorConfig config) {
+Hypergraph GenerateHypergraph(PGeneratorConfig config) {
     PEID rank;
     PEID size;
 
@@ -338,7 +338,7 @@ Graph GenerateHypergraph(PGeneratorConfig config) {
     generator->Generate(GraphRepresentation::CSR);
     generator->Finalize(MPI_COMM_WORLD);
 
-    return generator->Take();
+    return std::get<Hypergraph>(generator->Take());
 }
 
 } // namespace kagen::testing

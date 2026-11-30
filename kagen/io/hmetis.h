@@ -30,6 +30,8 @@ public:
 
     std::unique_ptr<GraphWriter> CreateWriter(
         const OutputGraphConfig& config, Graph& graph, GraphInfo info, const PEID rank, const PEID size) const final;
+    std::unique_ptr<GraphWriter> CreateHypergraphWriter(
+        const OutputGraphConfig& config, const Hypergraph& hypergraph, GraphInfo info, PEID rank, PEID size) const final;
 };
 
 class DirectedHmetisFactory : public FileFormatFactory {
@@ -40,6 +42,8 @@ public:
 
     std::unique_ptr<GraphWriter> CreateWriter(
         const OutputGraphConfig& config, Graph& graph, GraphInfo info, const PEID rank, const PEID size) const final;
+    std::unique_ptr<GraphWriter> CreateHypergraphWriter(
+        const OutputGraphConfig& config, const Hypergraph& hypergraph, GraphInfo info, PEID rank, PEID size) const final;
 };
 
 class HmetisEpWriter : public StandardGraphWriter {

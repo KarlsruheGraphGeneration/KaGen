@@ -13,7 +13,7 @@ public:
 };
 
 template <typename BigInt>
-class HyperCIGAM : public virtual Generator, private CSROnlyGenerator {
+class HyperCIGAM : public HypergraphGenerator {
 public:
     HyperCIGAM(const PGeneratorConfig& config, PEID rank, PEID size);
 

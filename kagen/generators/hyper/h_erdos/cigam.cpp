@@ -155,7 +155,6 @@ template <typename BigInt>
 void HyperCIGAM<BigInt>::GenerateCSR() {
     ValidateCIGAMConfig(config_);
 
-    graph_.hyperedge_offsets.push_back(0);
     cigam_sizes_ = HyperedgeSizes();
 
     const auto [local_begin, local_end] = ComputeLocalVertexRange();
@@ -262,7 +261,7 @@ void HyperCIGAM<BigInt>::FinalizeCSR(MPI_Comm comm) {
         return;
     }
 
-    for (SInt& pin: graph_.hyperedge_pins) {
+    for (SInt& pin: hypergraph_.hyperedge_pins) {
         if (pin < 0 || pin >= config_.n) {
             throw ConfigurationError("CIGAM generated a rank-position pin outside [0, n)");
         }
@@ -1119,7 +1118,7 @@ void HyperCIGAM<BigInt>::PushCheckedHyperedge(const std::vector<SInt>& pins, con
     ++debug_edges_per_layer_[layer];
 #endif
 
-    PushUncompressedHyperedge(graph_, memory_stats_, pins);
+    PushUncompressedHyperedge(hypergraph_, memory_stats_, pins);
 }
 
 template <typename BigInt>
@@ -1418,7 +1417,7 @@ void HyperCIGAM<BigInt>::GeneratePythonBlock(
 
         std::sort(original_pins.begin(), original_pins.end());
 
-        PushUncompressedHyperedge(graph_, memory_stats_, original_pins);
+        PushUncompressedHyperedge(hypergraph_, memory_stats_, original_pins);
 
         if (debug_logger_) {
             const auto duration_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(debug_data.duration).count();
@@ -1512,12 +1511,12 @@ void HyperCIGAM<BigInt>::GeneratePythonDistributedCSR() {
                     continue;
                 }
 
-                const std::size_t offsets_before = graph_.hyperedge_offsets.size();
+                const std::size_t offsets_before = hypergraph_.hyperedge_offsets.size();
 
                 GeneratePythonBlock(k, dominant, layer, j_min, j_max, ranks);
 
 #ifndef NDEBUG
-                const std::size_t offsets_after = graph_.hyperedge_offsets.size();
+                const std::size_t offsets_after = hypergraph_.hyperedge_offsets.size();
 
                 debug_edges_per_layer_[layer] += static_cast<SInt>(offsets_after - offsets_before);
 #endif
@@ -1531,7 +1530,7 @@ void HyperCIGAM<BigInt>::GeneratePythonDistributedCSR() {
     SetVertexRange(local_begin, local_end);
 
 #ifndef NDEBUG
-    std::cerr << "PE " << rank_ << " generated " << graph_.hyperedge_offsets.size() - 1
+    std::cerr << "PE " << rank_ << " generated " << hypergraph_.hyperedge_offsets.size() - 1
               << " Python-reference CIGAM hyperedges\n";
 #endif
 }

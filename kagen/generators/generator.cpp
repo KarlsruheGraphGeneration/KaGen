@@ -415,9 +415,6 @@ void EdgeListOnlyGenerator::FinalizeCSR(MPI_Comm comm) {
 }
 
 SInt Generator::GetNumberOfEdges() const {
-    if (graph_.IsHypergraph()) {
-        return graph_.hyperedge_offsets.empty() ? SInt{0} : static_cast<SInt>(graph_.hyperedge_offsets.size() - 1);
-    }
     switch (graph_.representation) {
         case GraphRepresentation::EDGE_LIST:
             return static_cast<SInt>(graph_.edges.size());
@@ -429,8 +426,24 @@ SInt Generator::GetNumberOfEdges() const {
     return SInt{0};
 }
 
-Graph Generator::Take() {
+GeneratedInstance Generator::Take() {
     return std::move(graph_);
+}
+
+GeneratedInstance HypergraphGenerator::Take() {
+    return std::move(hypergraph_);
+}
+
+SInt HypergraphGenerator::GetNumberOfEdges() const {
+    return hypergraph_.NumberOfLocalHyperedges();
+}
+
+void HypergraphGenerator::GenerateEdgeList() {
+    GenerateCSR();
+}
+
+void HypergraphGenerator::Reset() {
+    hypergraph_ = Hypergraph{};
 }
 
 Edgelist Generator::TakeNonlocalEdges() {

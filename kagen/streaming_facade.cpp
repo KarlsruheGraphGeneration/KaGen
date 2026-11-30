@@ -69,7 +69,7 @@ void StreamingGenerator::Initialize() {
             generator->Generate(GraphRepresentation::EDGE_LIST);
 
             auto  nonlocal_edges = generator->TakeNonlocalEdges();
-            Graph graph          = generator->Take();
+            Graph graph          = std::get<Graph>(generator->Take());
 
             std::sort(nonlocal_edges.begin(), nonlocal_edges.end(), [](const auto& lhs, const auto& rhs) {
                 return lhs.first < rhs.first;
@@ -214,7 +214,7 @@ StreamedGraph StreamingGenerator::Next() {
             .secondary_edges = {},
         };
     }
-    Graph graph = CreateGenerator(next_streaming_chunk_)->Generate(GraphRepresentation::EDGE_LIST)->Take();
+    Graph graph = std::get<Graph>(CreateGenerator(next_streaming_chunk_)->Generate(GraphRepresentation::EDGE_LIST)->Take());
 
     my_vertex_ranges_[next_streaming_chunk_] = graph.vertex_range;
     // Some generators only report a meaningful vertex range if there is at least one vertex in the chunk.

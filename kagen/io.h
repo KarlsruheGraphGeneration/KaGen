@@ -24,6 +24,8 @@ private:
 
 const std::unordered_map<FileFormat, std::unique_ptr<FileFormatFactory>>& GetGraphFormatFactories();
 
+void ValidateHypergraphOutputFormats(const OutputGraphConfig& config);
+
 const std::unique_ptr<FileFormatFactory>& GetGraphFormatFactory(FileFormat format);
 
 std::unique_ptr<GraphReader>

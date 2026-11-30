@@ -70,7 +70,7 @@ inline Graph ReadStaticGraph(
     FileGraphGenerator generator(config, rank, size);
     generator.Generate(representation);
     generator.Finalize(MPI_COMM_WORLD);
-    return generator.Take();
+    return std::get<Graph>(generator.Take());
 }
 
 inline Graph ReadStaticGraphOnRoot(
@@ -99,7 +99,7 @@ inline Graph ReadStaticGraphOnRoot(
         FileGraphGenerator generator(config, 0, 1);
         generator.Generate(representation);
         generator.Finalize(MPI_COMM_WORLD);
-        return generator.Take();
+        return std::get<Graph>(generator.Take());
     } else {
         return {};
     }

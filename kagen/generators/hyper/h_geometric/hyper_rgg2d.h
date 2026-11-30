@@ -11,7 +11,7 @@ namespace kagen {
 
 class HyperRGG2DPolicy;
 
-class HyperRGG2D : public HRGG, protected SpatialGrid2D, private CSROnlyGenerator {
+class HyperRGG2D : public HRGG, protected SpatialGrid2D {
     friend class HyperRGG2DPolicy;
 
 public:

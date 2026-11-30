@@ -89,7 +89,6 @@ void HyperGNP<BigInt>::GenerateCSR() {
         ReserveCSRForPlan(plan);
     }
 
-    graph_.hyperedge_offsets.push_back(0);
 
     {
 #ifdef KAGEN_ENABLE_HYPER_INSTRUMENTATION
@@ -125,8 +124,8 @@ void HyperGNP<BigInt>::ReserveCSRForPlan(const std::vector<HGNPSizePlan>& plan) 
         expected_pins += reserve_m * k;
     }
 
-    graph_.hyperedge_offsets.reserve(expected_edges + 1);
-    graph_.hyperedge_pins.reserve(expected_pins);
+    hypergraph_.hyperedge_offsets.reserve(expected_edges + 1);
+    hypergraph_.hyperedge_pins.reserve(expected_pins);
 }
 
 template <typename BigInt>
@@ -148,7 +147,7 @@ void HyperGNP<BigInt>::GenerateHyperedgesFromSizePlan(const HGNPSizePlan& entry)
     }
 
     ExactFixedCountHyperedgeGenerator<BigInt> fixed_count_generator(
-        config_, entry.partition_id, config_.k, rng_, mersenne_, graph_, memory_stats_, floyd_scratch_,
+        config_, entry.partition_id, config_.k, rng_, mersenne_, hypergraph_, memory_stats_, floyd_scratch_,
         debug_logger_ ? &*debug_logger_ : nullptr, &next_debug_hyperedge_id_
 #ifdef KAGEN_ENABLE_HYPER_INSTRUMENTATION
         ,
@@ -1357,7 +1356,7 @@ void HyperGNP<BigInt>::GenerateLocalHyperedges(
             const double write_start = MPI_Wtime();
 #endif
 
-            PushUncompressedHyperedge(graph_, memory_stats_, pins);
+            PushUncompressedHyperedge(hypergraph_, memory_stats_, pins);
 
 #ifdef KAGEN_ENABLE_HYPER_INSTRUMENTATION
             instrumentation_.csr_write_seconds += MPI_Wtime() - write_start;

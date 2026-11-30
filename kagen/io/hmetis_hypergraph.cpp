@@ -17,8 +17,8 @@ SInt NumHyperedgesFromOffsets(const std::vector<SInt>& offsets) {
 void HmetisHypergraphWriter::WriteHeader(const std::string& filename, const SInt n, const SInt m) {
     IgnoresEdgeWeights();
 
-    const SInt num_pin_hyperedges   = NumHyperedgesFromOffsets(graph_.hyperedge_offsets);
-    const SInt num_range_hyperedges = NumHyperedgesFromOffsets(graph_.hyperedge_range_offsets);
+    const SInt num_pin_hyperedges   = NumHyperedgesFromOffsets(hypergraph_.hyperedge_offsets);
+    const SInt num_range_hyperedges = NumHyperedgesFromOffsets(hypergraph_.hyperedge_range_offsets);
 
     if (num_pin_hyperedges != 0 && num_range_hyperedges != 0 && num_pin_hyperedges != num_range_hyperedges) {
         throw IOError("Hyperedge pin offsets and range offsets describe different numbers of hyperedges");
@@ -33,10 +33,10 @@ bool HmetisHypergraphWriter::WriteBody(const std::string& filename) {
 
     BufferedTextOutput<> out(tag::append, filename);
 
-    const auto& offsets       = graph_.hyperedge_offsets;
-    const auto& pins          = graph_.hyperedge_pins;
-    const auto& range_offsets = graph_.hyperedge_range_offsets;
-    const auto& ranges        = graph_.hyperedge_ranges;
+    const auto& offsets       = hypergraph_.hyperedge_offsets;
+    const auto& pins          = hypergraph_.hyperedge_pins;
+    const auto& range_offsets = hypergraph_.hyperedge_range_offsets;
+    const auto& ranges        = hypergraph_.hyperedge_ranges;
 
     const SInt num_pin_hyperedges   = NumHyperedgesFromOffsets(offsets);
     const SInt num_range_hyperedges = NumHyperedgesFromOffsets(range_offsets);
@@ -114,7 +114,7 @@ bool HmetisHypergraphWriter::WriteBody(const std::string& filename) {
 
 void HmetisHypergraphWriter::WriteFooter(const std::string& filename) {
     BufferedTextOutput<> out(tag::append, filename);
-    for (const SSInt weight: graph_.vertex_weights) {
+    for (const SSInt weight: hypergraph_.vertex_weights) {
         out.WriteInt(weight).WriteChar('\n').Flush();
     }
 }

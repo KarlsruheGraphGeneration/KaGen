@@ -320,7 +320,7 @@ void PrintBasicStatistics(
     PrintBasicStatistics(xadj.size() - 1, adjncy.size(), root, comm);
 }
 
-std::vector<SInt> ComputeHyperedgeSizeBins(const Graph& graph, MPI_Comm comm) {
+std::vector<SInt> ComputeHyperedgeSizeBins(const Hypergraph& graph, MPI_Comm comm) {
     std::vector<SInt> bins(std::numeric_limits<SInt>::digits);
 
     for (std::size_t e = 0; e + 1 < graph.hyperedge_offsets.size(); ++e) {
@@ -335,7 +335,7 @@ std::vector<SInt> ComputeHyperedgeSizeBins(const Graph& graph, MPI_Comm comm) {
     return global_bins;
 }
 
-std::vector<SInt> ComputeHypergraphNodeDegreeBins(const Graph& graph, MPI_Comm comm) {
+std::vector<SInt> ComputeHypergraphNodeDegreeBins(const Hypergraph& graph, MPI_Comm comm) {
     std::vector<SInt> local_degrees(graph.NumberOfLocalVertices(), 0);
 
     for (const SInt pin: graph.hyperedge_pins) {
@@ -450,7 +450,7 @@ void PrintAdvancedStatistics(Edgelist& edges, const VertexRange vertex_range, co
     }
 }
 
-void PrintBasicHypergraphStatistics(const Graph& graph, bool root, MPI_Comm comm) {
+void PrintBasicHypergraphStatistics(const Hypergraph& graph, bool root, MPI_Comm comm) {
     const SInt local_num_vertices   = graph.vertex_range.second - graph.vertex_range.first;
     const SInt local_num_hyperedges = graph.NumberOfLocalHyperedges();
     const SInt local_num_pins       = graph.NumberOfLocalPins();
@@ -500,7 +500,7 @@ void PrintBins(const std::string& name, const std::vector<SInt>& bins) {
 }
 } // namespace
 
-void PrintAdvancedHypergraphStatistics(const Graph& graph, const bool root, MPI_Comm comm) {
+void PrintAdvancedHypergraphStatistics(const Hypergraph& graph, const bool root, MPI_Comm comm) {
     PrintBasicHypergraphStatistics(graph, root, comm);
 
     SInt local_min_size = std::numeric_limits<SInt>::max();

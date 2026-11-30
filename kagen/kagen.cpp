@@ -445,9 +445,6 @@ SInt Graph::NumberOfGlobalVertices() const {
 }
 
 SInt Graph::NumberOfLocalEdges() const {
-    if (this->IsHypergraph()) {
-        return NumberOfLocalHyperedges();
-    }
     switch (representation) {
         case GraphRepresentation::EDGE_LIST:
             return edges.size();
@@ -473,8 +470,6 @@ void Graph::Clear() {
     edge_weights.clear();
     coordinates.first.clear();
     coordinates.second.clear();
-    hyperedge_offsets.clear();
-    hyperedge_pins.clear();
 }
 
 void Graph::FreeEdgelist() {
@@ -585,7 +580,7 @@ auto GenericGenerateFromOptionString(
 }
 } // namespace
 
-Graph KaGen::GenerateFromOptionString(const std::string& options) {
+GeneratedInstance KaGen::GenerateFromOptionString(const std::string& options) {
     return GenericGenerateFromOptionString(options, *config_, representation_, comm_);
 }
 
@@ -594,7 +589,7 @@ Graph KaGen::GenerateDirectedGNM(const SInt n, const SInt m, const bool self_loo
     config_->n          = n;
     config_->m          = m;
     config_->self_loops = self_loops;
-    return GenerateInMemory(*config_, representation_, comm_);
+    return std::get<Graph>(GenerateInMemory(*config_, representation_, comm_));
 }
 
 Graph KaGen::GenerateUndirectedGNM(const SInt n, const SInt m, const bool self_loops) {
@@ -602,7 +597,7 @@ Graph KaGen::GenerateUndirectedGNM(const SInt n, const SInt m, const bool self_l
     config_->n          = n;
     config_->m          = m;
     config_->self_loops = self_loops;
-    return GenerateInMemory(*config_, representation_, comm_);
+    return std::get<Graph>(GenerateInMemory(*config_, representation_, comm_));
 }
 
 Graph KaGen::GenerateDirectedGNP(const SInt n, const LPFloat p, const bool self_loops) {
@@ -610,7 +605,7 @@ Graph KaGen::GenerateDirectedGNP(const SInt n, const LPFloat p, const bool self_
     config_->n          = n;
     config_->p          = p;
     config_->self_loops = self_loops;
-    return GenerateInMemory(*config_, representation_, comm_);
+    return std::get<Graph>(GenerateInMemory(*config_, representation_, comm_));
 }
 
 Graph KaGen::GenerateUndirectedGNP(const SInt n, const LPFloat p, const bool self_loops) {
@@ -618,7 +613,7 @@ Graph KaGen::GenerateUndirectedGNP(const SInt n, const LPFloat p, const bool sel
     config_->n          = n;
     config_->p          = p;
     config_->self_loops = self_loops;
-    return GenerateInMemory(*config_, representation_, comm_);
+    return std::get<Graph>(GenerateInMemory(*config_, representation_, comm_));
 }
 
 namespace {
@@ -630,7 +625,7 @@ Graph GenerateRGG2D_Impl(
     config.m           = m;
     config.r           = r;
     config.coordinates = coordinates;
-    return GenerateInMemory(config, representation, comm);
+    return std::get<Graph>(GenerateInMemory(config, representation, comm));
 }
 } // namespace
 
@@ -655,7 +650,7 @@ Graph GenerateRGG3D_Impl(
     config.n           = n;
     config.r           = r;
     config.coordinates = coordinates;
-    return GenerateInMemory(config, representation, comm);
+    return std::get<Graph>(GenerateInMemory(config, representation, comm));
 }
 } // namespace
 
@@ -671,7 +666,7 @@ Graph KaGen::GenerateRGG3D_MR(const SInt m, const LPFloat r, const bool coordina
     return GenerateRGG3D_Impl(*config_, 0, m, r, coordinates, representation_, comm_);
 }
 namespace {
-Graph GenerateHRGG2D_Impl(
+Hypergraph GenerateHRGG2D_Impl(
     PGeneratorConfig& config, const SInt n, const SInt m, const LPFloat r, const bool coordinates,
     const GraphRepresentation representation, MPI_Comm comm) {
     config.generator     = GeneratorType::HRGG_2D;
@@ -680,11 +675,11 @@ Graph GenerateHRGG2D_Impl(
     config.n             = n;
     config.r             = r;
     config.coordinates   = coordinates;
-    return GenerateInMemory(config, representation, comm);
+    return std::get<Hypergraph>(GenerateInMemory(config, representation, comm));
 }
 } // namespace
 
-Graph KaGen::GenerateHRGG2D(const SInt n, const LPFloat r, const bool coordinates) {
+Hypergraph KaGen::GenerateHRGG2D(const SInt n, const LPFloat r, const bool coordinates) {
     return GenerateHRGG2D_Impl(*config_, n, 0, r, coordinates, representation_, comm_);
 }
 
@@ -698,7 +693,7 @@ Graph GenerateRDG2D_Impl(
     config.m           = m;
     config.periodic    = periodic;
     config.coordinates = coordinates;
-    return GenerateInMemory(config, representation, comm);
+    return std::get<Graph>(GenerateInMemory(config, representation, comm));
 }
 } // namespace
 
@@ -718,7 +713,7 @@ Graph GenerateRDG3D_Impl(
     config.n           = n;
     config.m           = m;
     config.coordinates = coordinates;
-    return GenerateInMemory(config, representation, comm);
+    return std::get<Graph>(GenerateInMemory(config, representation, comm));
 }
 } // namespace
 
@@ -757,7 +752,7 @@ Graph GenerateBA_Impl(
     config.min_degree = d;
     config.self_loops = self_loops;
     config.directed   = directed;
-    return GenerateInMemory(config, representation, comm);
+    return std::get<Graph>(GenerateInMemory(config, representation, comm));
 }
 } // namespace
 
@@ -783,7 +778,7 @@ Graph GenerateRHG_Impl(
     config.avg_degree  = d;
     config.plexp       = gamma;
     config.coordinates = coordinates;
-    return GenerateInMemory(config, representation, comm);
+    return std::get<Graph>(GenerateInMemory(config, representation, comm));
 }
 } // namespace
 
@@ -811,7 +806,7 @@ Graph GenerateGrid2D_Impl(
     config.m           = m;
     config.periodic    = periodic;
     config.coordinates = coordinates;
-    return GenerateInMemory(config, representation, comm);
+    return std::get<Graph>(GenerateInMemory(config, representation, comm));
 }
 } // namespace
 
@@ -840,7 +835,7 @@ Graph GenerateGrid3D_Impl(
     config.m           = m;
     config.periodic    = periodic;
     config.coordinates = coordinates;
-    return GenerateInMemory(config, representation, comm);
+    return std::get<Graph>(GenerateInMemory(config, representation, comm));
 }
 } // namespace
 
@@ -865,7 +860,7 @@ Graph KaGen::GenerateDirectedPath(unsigned long long n, bool permute, bool perio
     config_->n         = n;
     config_->permute   = permute;
     config_->periodic  = periodic;
-    return GenerateInMemory(*config_, representation_, comm_);
+    return std::get<Graph>(GenerateInMemory(*config_, representation_, comm_));
 }
 
 Graph KaGen::GenerateKronecker(const SInt n, const SInt m, const bool directed, const bool self_loops) {
@@ -874,7 +869,7 @@ Graph KaGen::GenerateKronecker(const SInt n, const SInt m, const bool directed, 
     config_->m          = m;
     config_->directed   = directed;
     config_->self_loops = self_loops;
-    return GenerateInMemory(*config_, representation_, comm_);
+    return std::get<Graph>(GenerateInMemory(*config_, representation_, comm_));
 }
 
 Graph KaGen::GenerateRMAT(
@@ -888,7 +883,7 @@ Graph KaGen::GenerateRMAT(
     config_->rmat_c     = c;
     config_->directed   = directed;
     config_->self_loops = self_loops;
-    return GenerateInMemory(*config_, representation_, comm_);
+    return std::get<Graph>(GenerateInMemory(*config_, representation_, comm_));
 }
 
 Graph KaGen::ReadFromFile(std::string const& filename, const FileFormat format, const GraphDistribution distribution) {
@@ -896,7 +891,7 @@ Graph KaGen::ReadFromFile(std::string const& filename, const FileFormat format, 
     config_->input_graph.filename     = filename;
     config_->input_graph.format       = format;
     config_->input_graph.distribution = distribution;
-    return GenerateInMemory(*config_, representation_, comm_);
+    return std::get<Graph>(GenerateInMemory(*config_, representation_, comm_));
 }
 
 void KaGen::SetDefaults() {

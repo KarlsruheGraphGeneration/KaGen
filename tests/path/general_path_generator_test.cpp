@@ -80,7 +80,7 @@ TEST_P(PathGeneratorTestFixture, path_generation_without_permutation) {
     PathDirected generator(config, rank, size);
     generator.Generate(GraphRepresentation::EDGE_LIST);
     generator.Finalize(MPI_COMM_WORLD);
-    const Graph graph = kagen::testing::GatherGraph(generator.Take());
+    const Graph graph = kagen::testing::GatherGraph(std::get<Graph>(generator.Take()));
 
     WalkPath(graph, config.n);
 }
@@ -99,7 +99,7 @@ TEST_P(PathGeneratorTestFixture, path_generation_with_permutation) {
     PathDirected generator(config, rank, size);
     generator.Generate(GraphRepresentation::EDGE_LIST);
     generator.Finalize(MPI_COMM_WORLD);
-    const Graph graph = kagen::testing::GatherGraph(generator.Take());
+    const Graph graph = kagen::testing::GatherGraph(std::get<Graph>(generator.Take()));
 
     WalkPath(graph, config.n);
 }

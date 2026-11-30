@@ -7,5 +7,6 @@
 
 namespace kagen {
 void  GenerateInMemoryToDisk(PGeneratorConfig config, MPI_Comm comm);
-Graph GenerateInMemory(const PGeneratorConfig& config, GraphRepresentation representation, MPI_Comm comm);
+GeneratedInstance GenerateInMemory(
+    const PGeneratorConfig& config, GraphRepresentation representation, MPI_Comm comm);
 } // namespace kagen

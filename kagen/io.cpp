@@ -233,6 +233,14 @@ Graph FinalizeGraphFragment(GraphFragment fragment, const bool output, MPI_Comm 
     return std::move(fragment.graph);
 }
 
+void ValidateHypergraphOutputFormats(const OutputGraphConfig& config) {
+    for (const auto format: config.formats) {
+        if (format == FileFormat::HMETIS_DIRECTED) {
+            throw IOError("hmetis-directed does not support hypergraphs; use hmetis instead");
+        }
+    }
+}
+
 void WriteGraph(GraphWriter& writer, const OutputGraphConfig& config, const bool output, MPI_Comm comm) {
     const PEID size = GetCommSize(comm);
     const PEID rank = GetCommRank(comm);

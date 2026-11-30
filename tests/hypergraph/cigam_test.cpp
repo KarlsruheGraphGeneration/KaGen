@@ -16,7 +16,7 @@ using namespace kagen;
 
 namespace {
 
-Graph GenerateCIGAM(PGeneratorConfig config) {
+Hypergraph GenerateCIGAM(PGeneratorConfig config) {
     HyperCIGAMFactory factory;
 
     PEID rank;
@@ -29,7 +29,7 @@ Graph GenerateCIGAM(PGeneratorConfig config) {
     auto generator = factory.Create(config, rank, size);
     generator->Generate(GraphRepresentation::CSR);
     generator->Finalize(MPI_COMM_WORLD);
-    return generator->Take();
+    return std::get<Hypergraph>(generator->Take());
 }
 
 bool IsRoot() {
@@ -92,7 +92,7 @@ void ExpectNoDuplicateHyperedges(kagen::testing::ExpandedHypergraph hypergraph) 
 
 TEST(CIGAMTest, ExactModeProducesValidFixedSizeHyperedges) {
     const auto  config            = BaseConfig();
-    const Graph local_graph       = GenerateCIGAM(config);
+    const Hypergraph local_graph       = GenerateCIGAM(config);
     const auto  global_hypergraph = kagen::testing::GatherHypergraph(local_graph);
 
     if (!IsRoot()) {
@@ -113,7 +113,7 @@ TEST(CIGAMTest, ExactModeSupportsConfiguredSizeRange) {
     config.size_dist_upper_bound = 5;
     config.edge_budget           = 32;
 
-    const Graph local_graph       = GenerateCIGAM(config);
+    const Hypergraph local_graph       = GenerateCIGAM(config);
     const auto  global_hypergraph = kagen::testing::GatherHypergraph(local_graph);
 
     if (!IsRoot()) {
@@ -132,7 +132,7 @@ TEST(CIGAMTest, ExactModeProducesNoDuplicateHyperedgesWhenDisabled) {
     auto config             = BaseConfig();
     config.allow_duplicates = false;
 
-    const Graph local_graph       = GenerateCIGAM(config);
+    const Hypergraph local_graph       = GenerateCIGAM(config);
     auto        global_hypergraph = kagen::testing::GatherHypergraph(local_graph);
 
     if (!IsRoot()) {
@@ -147,10 +147,10 @@ TEST(CIGAMTest, SameSeedProducesSameExactHypergraph) {
     auto config = BaseConfig();
     config.seed = 42;
 
-    const Graph first_local  = GenerateCIGAM(config);
+    const Hypergraph first_local  = GenerateCIGAM(config);
     const auto  first_global = kagen::testing::GatherHypergraph(first_local);
 
-    const Graph second_local  = GenerateCIGAM(config);
+    const Hypergraph second_local  = GenerateCIGAM(config);
     const auto  second_global = kagen::testing::GatherHypergraph(second_local);
 
     if (!IsRoot()) {
@@ -165,7 +165,7 @@ TEST(CIGAMTest, MultipleLayersPreserveBasicHypergraphConstraints) {
     config.cigam_c           = {1.5, 2.5};
     config.cigam_breakpoints = {0.25, 1.0};
 
-    const Graph local_graph       = GenerateCIGAM(config);
+    const Hypergraph local_graph       = GenerateCIGAM(config);
     const auto  global_hypergraph = kagen::testing::GatherHypergraph(local_graph);
 
     if (!IsRoot()) {
@@ -184,7 +184,7 @@ TEST(CIGAMTest, ApproximateModePreservesBasicHypergraphConstraints) {
     config.cigam_mode  = CIGAMMode::APPROX;
     config.cigam_sizes = {3, 5};
 
-    const Graph local_graph       = GenerateCIGAM(config);
+    const Hypergraph local_graph       = GenerateCIGAM(config);
     const auto  global_hypergraph = kagen::testing::GatherHypergraph(local_graph);
 
     if (!IsRoot()) {
@@ -206,7 +206,7 @@ TEST(CIGAMTest, PaperModePreservesBasicHypergraphConstraints) {
     config.edge_budget      = 0;
     config.allow_duplicates = false;
 
-    const Graph local_graph       = GenerateCIGAM(config);
+    const Hypergraph local_graph       = GenerateCIGAM(config);
     const auto  global_hypergraph = kagen::testing::GatherHypergraph(local_graph);
 
     if (!IsRoot()) {

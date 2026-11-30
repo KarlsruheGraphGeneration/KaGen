@@ -243,17 +243,6 @@ struct Graph {
     XadjArray   xadj;
     AdjncyArray adjncy;
 
-    // Hypergraphs only
-    HyperedgeOffsets      hyperedge_offsets;
-    HyperedgePins         hyperedge_pins;
-    HyperedgeRangeOffsets hyperedge_range_offsets;
-    HyperedgeRanges       hyperedge_ranges;
-
-    struct PinRange {
-        SInt begin; // inclusive
-        SInt end;   // exclusive
-    };
-
     VertexWeights vertex_weights;
     EdgeWeights   edge_weights;
     Coordinates   coordinates;
@@ -263,9 +252,6 @@ struct Graph {
     SInt NumberOfGlobalVertices() const;
 
     SInt NumberOfLocalEdges() const;
-
-    SInt NumberOfLocalEdges(
-        std::unique_ptr<struct PGeneratorConfig>& config) const; // To differentiate between CSR and hypergraphs
 
     SInt NumberOfGlobalEdges() const;
 
@@ -305,24 +291,6 @@ struct Graph {
         return std::make_tuple(
             vertex_range, std::move(edges), std::move(xadj), std::move(adjncy), std::move(vertex_weights),
             std::move(edge_weights), std::move(coordinates));
-    }
-
-    bool IsHypergraph() const {
-        return !hyperedge_offsets.empty() || !hyperedge_pins.empty();
-    }
-
-    SInt NumberOfLocalHyperedges() const {
-        return hyperedge_offsets.empty() ? 0 : static_cast<SInt>(hyperedge_offsets.size() - 1);
-    }
-
-    SInt NumberOfLocalPins() const {
-        SInt num_pins = static_cast<SInt>(hyperedge_pins.size());
-
-        for (auto range: hyperedge_ranges) {
-            num_pins += range.end - range.begin;
-        }
-
-        return num_pins;
     }
 
 private:
@@ -521,7 +489,7 @@ public:
      * @type options Options string with key=value pairs.
      * @return The generated graph.
      */
-    Graph GenerateFromOptionString(const std::string& options);
+    GeneratedInstance GenerateFromOptionString(const std::string& options);
 
     Graph GenerateDirectedGNM(SInt n, SInt m, bool self_loops = false);
 
@@ -543,7 +511,7 @@ public:
 
     Graph GenerateRGG3D_MR(SInt m, LPFloat r, bool coordinates = false);
 
-    Graph GenerateHRGG2D(const SInt n, const LPFloat r, const bool coordinates);
+    Hypergraph GenerateHRGG2D(const SInt n, const LPFloat r, const bool coordinates);
 
     Graph GenerateRDG2D(SInt n, bool periodic, bool coordinates = false);
 
