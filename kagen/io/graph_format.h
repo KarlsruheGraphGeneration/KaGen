@@ -82,6 +82,7 @@ public:
 struct GraphInfo {
     GraphInfo() = default;
     GraphInfo(const Graph& graph, MPI_Comm comm);
+    GraphInfo(const Hypergraph& hypergraph, MPI_Comm comm);
     GraphInfo(const GraphInfo& local, MPI_Comm comm);
 
     SInt local_n            = 0;
@@ -96,7 +97,7 @@ struct GraphInfo {
 
 class GraphWriter {
 public:
-    GraphWriter(const OutputGraphConfig& config, Graph& graph, GraphInfo info, PEID rank, PEID size);
+    GraphWriter(const OutputGraphConfig& config, GraphInfo info, PEID rank, PEID size);
 
     virtual ~GraphWriter() = default;
 
@@ -119,15 +120,6 @@ public:
     virtual bool Write(int pass, const std::string& filename) = 0;
 
 protected:
-    //! Indicates that the writer requires 2D or 3D vertex coordinates (to be called from `Write()`).
-    void RequiresCoordinates() const;
-
-    //! Indicates that the writer requires 2D vertex coordinates (to be called from `Write()`).
-    void Requires2DCoordinates() const;
-
-    //! Indicates that the writer requires 3D vertex coordinates (to be called from `Write()`).
-    void Requires3DCoordinates() const;
-
     //! Indicates that the writer will ignore vertex coordinates if they are present (to be called from `Write()`).
     void IgnoresVertexWeights() const;
 
@@ -137,7 +129,6 @@ protected:
     const OutputGraphConfig& config_;
 
     GraphInfo info_;
-    Graph&    graph_;
     PEID      rank_;
     PEID      size_;
 };
@@ -146,9 +137,9 @@ protected:
  * Default graph writer which performs three passes: writing a file header (only on the root PE in sequential output
  * mode), the contents and a footer (only on the root PE in sequential mode).
  */
-class StandardGraphWriter : public GraphWriter {
+class StandardWriter : public GraphWriter {
 public:
-    StandardGraphWriter(const OutputGraphConfig& config, Graph& graph, GraphInfo info, PEID rank, PEID size);
+    using GraphWriter::GraphWriter;
 
     bool Write(int pass, const std::string& filename) final;
 
@@ -158,6 +149,14 @@ protected:
     virtual bool WriteBody(const std::string& filename) = 0;
 
     virtual void WriteFooter(const std::string& filename);
+};
+
+class StandardGraphWriter : public StandardWriter {
+public:
+    StandardGraphWriter(const OutputGraphConfig& config, Graph& graph, GraphInfo info, PEID rank, PEID size);
+
+protected:
+    Graph& graph_;
 };
 
 /*!
@@ -187,6 +186,12 @@ public:
         [[maybe_unused]] GraphInfo info, [[maybe_unused]] PEID rank, [[maybe_unused]] PEID size) const {
         return nullptr;
     }
+
+    std::unique_ptr<GraphWriter> CreateWriterForInstance(
+        const OutputGraphConfig& config, GeneratedInstance& instance, GraphInfo info, PEID rank, PEID size) const;
+
+    virtual std::unique_ptr<GraphWriter> CreateHypergraphWriter(
+        const OutputGraphConfig& config, const Hypergraph& hypergraph, GraphInfo info, PEID rank, PEID size) const;
 };
 
 //
@@ -194,8 +199,8 @@ public:
 //
 class NoopWriter : public GraphWriter {
 public:
-    NoopWriter(const OutputGraphConfig& config, Graph& graph, const GraphInfo info, PEID rank, PEID size)
-        : GraphWriter(config, graph, info, rank, size) {}
+    NoopWriter(const OutputGraphConfig& config, const GraphInfo info, PEID rank, PEID size)
+        : GraphWriter(config, info, rank, size) {}
 
     inline bool Write(int, const std::string&) final {
         return false;
@@ -209,9 +214,15 @@ public:
     }
 
     std::unique_ptr<GraphWriter> CreateWriter(
-        const OutputGraphConfig& config, Graph& graph, const GraphInfo info, const PEID rank,
+        const OutputGraphConfig& config, Graph&, const GraphInfo info, const PEID rank,
         const PEID size) const final {
-        return std::make_unique<NoopWriter>(config, graph, info, rank, size);
+        return std::make_unique<NoopWriter>(config, info, rank, size);
+    }
+
+    std::unique_ptr<GraphWriter> CreateHypergraphWriter(
+        const OutputGraphConfig& config, const Hypergraph&, const GraphInfo info, const PEID rank,
+        const PEID size) const final {
+        return std::make_unique<NoopWriter>(config, info, rank, size);
     }
 };
 } // namespace kagen

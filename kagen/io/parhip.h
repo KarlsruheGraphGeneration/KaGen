@@ -102,6 +102,9 @@ private:
 
     template <typename T>
     void WriteWeights(const std::string& filename, const std::vector<T>& data, bool use_32_bits) const;
+
+private:
+    Graph& graph_;
 };
 
 class ParhipReader : public GraphReader {

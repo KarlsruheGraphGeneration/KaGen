@@ -63,7 +63,7 @@ bool Has32BitEdgeWeights(const SInt version) {
 
 ParhipWriter::ParhipWriter(
     const OutputGraphConfig& config, Graph& graph, const GraphInfo info, const PEID rank, const PEID size)
-    : GraphWriter(config, graph, info, rank, size) {}
+    : GraphWriter(config, info, rank, size), graph_(graph) {}
 
 void ParhipWriter::WriteHeader(const std::string& filename) {
     // Header
