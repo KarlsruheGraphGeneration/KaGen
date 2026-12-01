@@ -11,12 +11,34 @@
 #include <set>
 
 namespace kagen {
+PGeneratorConfig
+HyperCIGAMFactory::NormalizeParameters(PGeneratorConfig config, PEID rank, PEID size, bool output) const {
+    config = GeneratorFactory::NormalizeParameters(std::move(config), rank, size, output);
+    // The edge budget is normalized by a sum over all ranks, which virtual chunks cannot form.
+    if (config.edge_budget > 0.0) {
+        config.external.refuse_external_mode = true;
+    }
+    return config;
+}
+
+namespace {
+std::unique_ptr<Generator>
+CreateCIGAM(const PGeneratorConfig& config, const PEID rank, const PEID size, const std::optional<MPI_Comm> comm) {
+    if (config.n <= (1ull << 31)) {
+        return std::make_unique<HyperCIGAMSmall>(config, rank, size, comm);
+    }
+    return std::make_unique<HyperCIGAMBig>(config, rank, size, comm);
+}
+} // namespace
+
 std::unique_ptr<Generator>
 HyperCIGAMFactory::Create(const PGeneratorConfig& config, const PEID rank, const PEID size) const {
-    if (config.n <= (1ull << 31)) {
-        return std::make_unique<HyperCIGAMSmall>(config, rank, size);
-    }
-    return std::make_unique<HyperCIGAMBig>(config, rank, size);
+    return CreateCIGAM(config, rank, size, std::nullopt);
+}
+
+std::unique_ptr<Generator> HyperCIGAMFactory::CreateCollectively(
+    const PGeneratorConfig& config, const PEID rank, const PEID size, MPI_Comm comm) const {
+    return CreateCIGAM(config, rank, size, comm);
 }
 
 namespace {
@@ -41,10 +63,12 @@ std::uint64_t CIGAMPermutationSeed(const std::uint64_t global_seed) {
 } // namespace
 
 template <typename BigInt>
-HyperCIGAM<BigInt>::HyperCIGAM(const PGeneratorConfig& config, const PEID rank, const PEID size)
+HyperCIGAM<BigInt>::HyperCIGAM(
+    const PGeneratorConfig& config, const PEID rank, const PEID size, const std::optional<MPI_Comm> comm)
     : config_(config),
       rank_(rank),
       size_(size),
+      comm_(comm),
       rank_block_size_(ComputeRankBlockSize(config.n, size)),
       rank_order_statistics_(config.n, static_cast<std::uint64_t>(config.seed)),
       vertex_permutation_(
@@ -414,7 +438,13 @@ void HyperCIGAM<BigInt>::InitSizeWeights() {
 template <typename BigInt>
 void HyperCIGAM<BigInt>::InitMassCache() {
     log_mass_by_size_.clear();
+    if (size_ > 1 && !comm_) {
+        throw ConfigurationError("CIGAM edge budgets require in-memory generation on an MPI communicator");
+    }
 
+    // Masses are summed over all ranks; collect every size locally and reduce once.
+    std::vector<long double> masses;
+    masses.reserve(cigam_sizes_.size());
     for (const SInt k: cigam_sizes_) {
         long double local_mass = 0.0L;
 
@@ -442,12 +472,16 @@ void HyperCIGAM<BigInt>::InitMassCache() {
             }
         }
 
-        long double global_mass = 0.0L;
+        masses.push_back(local_mass);
+    }
 
-        MPI_Allreduce(&local_mass, &global_mass, 1, MPI_LONG_DOUBLE, MPI_SUM, MPI_COMM_WORLD);
-
-        log_mass_by_size_[k] =
-            global_mass > 0.0L ? std::log(global_mass) : -std::numeric_limits<long double>::infinity();
+    if (comm_) {
+        MPI_Allreduce(
+            MPI_IN_PLACE, masses.data(), static_cast<int>(masses.size()), MPI_LONG_DOUBLE, MPI_SUM, *comm_);
+    }
+    for (std::size_t i = 0; i < cigam_sizes_.size(); ++i) {
+        log_mass_by_size_[cigam_sizes_[i]] =
+            masses[i] > 0.0L ? std::log(masses[i]) : -std::numeric_limits<long double>::infinity();
     }
 }
 

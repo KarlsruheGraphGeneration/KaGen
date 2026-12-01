@@ -333,7 +333,7 @@ Hypergraph GenerateHypergraph(PGeneratorConfig config) {
 
     config = factory.NormalizeParameters(config, rank, size, false);
 
-    auto generator = factory.Create(config, rank, size);
+    auto generator = factory.CreateCollectively(config, rank, size, MPI_COMM_WORLD);
 
     generator->Generate(GraphRepresentation::CSR);
     generator->Finalize(MPI_COMM_WORLD);

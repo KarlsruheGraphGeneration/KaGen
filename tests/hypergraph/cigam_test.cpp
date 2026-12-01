@@ -16,19 +16,19 @@ using namespace kagen;
 
 namespace {
 
-Hypergraph GenerateCIGAM(PGeneratorConfig config) {
+Hypergraph GenerateCIGAM(PGeneratorConfig config, MPI_Comm comm = MPI_COMM_WORLD) {
     HyperCIGAMFactory factory;
 
     PEID rank;
     PEID size;
-    MPI_Comm_rank(MPI_COMM_WORLD, &rank);
-    MPI_Comm_size(MPI_COMM_WORLD, &size);
+    MPI_Comm_rank(comm, &rank);
+    MPI_Comm_size(comm, &size);
 
     config = factory.NormalizeParameters(config, rank, size, false);
 
-    auto generator = factory.Create(config, rank, size);
+    auto generator = factory.CreateCollectively(config, rank, size, comm);
     generator->Generate(GraphRepresentation::CSR);
-    generator->Finalize(MPI_COMM_WORLD);
+    generator->Finalize(comm);
     return std::get<Hypergraph>(generator->Take());
 }
 
@@ -141,6 +141,29 @@ TEST(CIGAMTest, ExactModeProducesNoDuplicateHyperedgesWhenDisabled) {
 
     ASSERT_FALSE(global_hypergraph.empty());
     ExpectNoDuplicateHyperedges(std::move(global_hypergraph));
+}
+
+TEST(CIGAMTest, EdgeBudgetNormalizesOverTheGeneratorCommunicator) {
+    // Every rank generates an independent instance on its own communicator. The budget must be met per instance,
+    // not split across all MPI ranks.
+    auto config        = BaseConfig();
+    config.n           = 1024;
+    config.edge_budget = 2000;
+
+    const Hypergraph graph = GenerateCIGAM(config, MPI_COMM_SELF);
+    EXPECT_GT(graph.NumberOfLocalHyperedges(), 1600);
+    EXPECT_LT(graph.NumberOfLocalHyperedges(), 2400);
+}
+
+TEST(CIGAMTest, EdgeBudgetRefusesExternalMode) {
+    HyperCIGAMFactory factory;
+    auto              config = factory.NormalizeParameters(BaseConfig(), 0, 1, false);
+    EXPECT_TRUE(config.external.refuse_external_mode);
+
+    config        = BaseConfig();
+    config.edge_budget = 0;
+    config        = factory.NormalizeParameters(config, 0, 1, false);
+    EXPECT_FALSE(config.external.refuse_external_mode);
 }
 
 TEST(CIGAMTest, SameSeedProducesSameExactHypergraph) {
