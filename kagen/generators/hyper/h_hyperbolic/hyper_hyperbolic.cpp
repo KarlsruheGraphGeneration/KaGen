@@ -871,16 +871,10 @@ void Hyper_Hyperbolic<Double>::EndHyperedge() {
 template <typename Double>
 void Hyper_Hyperbolic<Double>::ObserveHyperedgeAndMaybeReserve(std::size_t pins, std::size_t ranges) {
     const std::size_t needed_pins = hypergraph_.hyperedge_pins.size() + pins;
-    if (needed_pins > hypergraph_.hyperedge_pins.capacity()) {
-        const std::size_t slack = std::min<std::size_t>(needed_pins / 8, 1'000'000);
-        hypergraph_.hyperedge_pins.reserve(needed_pins + slack);
-    }
+    ReserveForAppend(hypergraph_.hyperedge_pins, needed_pins);
 
     const std::size_t needed_ranges = hypergraph_.hyperedge_ranges.size() + ranges;
-    if (needed_ranges > hypergraph_.hyperedge_ranges.capacity()) {
-        const std::size_t slack = std::min<std::size_t>(needed_ranges / 8, 100'000);
-        hypergraph_.hyperedge_ranges.reserve(needed_ranges + slack);
-    }
+    ReserveForAppend(hypergraph_.hyperedge_ranges, needed_ranges);
 }
 
 template <typename Double>

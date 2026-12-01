@@ -3,6 +3,7 @@
 #include "kagen/generators/generator.h"
 #include "kagen/generators/hyper/h_geometric/hyper_rgg2d_policy.h"
 #include "kagen/hypergraph/hyperedge_builder.h"
+#include "kagen/hypergraph/hypergraph_utils.h"
 #include "kagen/kagen.h"
 #include "kagen/sampling/hash.hpp"
 
@@ -265,16 +266,10 @@ void HyperRGG2D::GenerateEdges(const SInt chunk_row, const SInt chunk_column) {
 
 void HyperRGG2D::ObserveHyperedgeAndMaybeReserve(std::size_t pins, std::size_t ranges) {
     const std::size_t needed_pins = hypergraph_.hyperedge_pins.size() + pins;
-    if (needed_pins > hypergraph_.hyperedge_pins.capacity()) {
-        const std::size_t slack = std::min<std::size_t>(needed_pins / 8, 1'000'000);
-        hypergraph_.hyperedge_pins.reserve(needed_pins + slack);
-    }
+    ReserveForAppend(hypergraph_.hyperedge_pins, needed_pins);
 
     const std::size_t needed_ranges = hypergraph_.hyperedge_ranges.size() + ranges;
-    if (needed_ranges > hypergraph_.hyperedge_ranges.capacity()) {
-        const std::size_t slack = std::min<std::size_t>(needed_ranges / 8, 100'000);
-        hypergraph_.hyperedge_ranges.reserve(needed_ranges + slack);
-    }
+    ReserveForAppend(hypergraph_.hyperedge_ranges, needed_ranges);
 }
 
 void HyperRGG2D::PushHyperedgeCompressed(const std::vector<SInt>& pins, const std::vector<PinRange>& ranges) {

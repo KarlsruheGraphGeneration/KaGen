@@ -2,6 +2,7 @@
 
 #include "kagen/generators/generator.h"
 #include "kagen/hypergraph/debug_logger_erdos.h"
+#include "kagen/hypergraph/hypergraph_utils.h"
 #include "kagen/kagen.h"
 #include "kagen/sampling/hash.hpp"
 #include "kagen/tools/mersenne.h"
@@ -2455,10 +2456,7 @@ inline void ObservePinsAndMaybeReserve(Hypergraph& graph, HypergraphMemoryStats&
     stats.max_pins_per_hyperedge = std::max(stats.max_pins_per_hyperedge, static_cast<SInt>(pins));
 
     const std::size_t needed_pins = graph.hyperedge_pins.size() + pins;
-    if (needed_pins > graph.hyperedge_pins.capacity()) {
-        const std::size_t slack = std::min<std::size_t>(needed_pins / 8, 1'000'000);
-        graph.hyperedge_pins.reserve(needed_pins + slack);
-    }
+    ReserveForAppend(graph.hyperedge_pins, needed_pins);
 }
 
 inline void PushUncompressedHyperedge(Hypergraph& graph, HypergraphMemoryStats& stats, const std::vector<SInt>& pins) {

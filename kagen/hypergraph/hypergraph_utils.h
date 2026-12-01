@@ -5,7 +5,19 @@
 #include "kagen/tools/mersenne.h"
 #include "kagen/tools/rng_wrapper.h"
 
+#include <algorithm>
+#include <cstddef>
+#include <vector>
+
 namespace kagen {
+//! Ensure room for `needed` elements with geometric growth, so repeated appends stay amortized O(1).
+template <typename T>
+void ReserveForAppend(std::vector<T>& vector, const std::size_t needed) {
+    if (needed > vector.capacity()) {
+        vector.reserve(std::max(needed, vector.capacity() + vector.capacity() / 2));
+    }
+}
+
 /**
  * Checks ```random_radius`` flag of @link PGeneratorConfig
  */
