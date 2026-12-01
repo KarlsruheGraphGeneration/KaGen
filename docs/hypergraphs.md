@@ -31,14 +31,16 @@ writers) are rejected for hypergraph generators or hypergraph readers. A single
 unsupported entry rejects the entire output-format list, including in external-memory mode.
 
 The factory APIs also check compatibility. Factories advertise `CanRead(GraphType)`
-and `CanWrite(GraphType)`. Public `CreateReader`, `CreateWriter` and
-`CreateHypergraphWriter` calls check those capabilities. Readers declare the kind
-of incidence they return through `Type()`. Writer dispatch uses the result type,
-including on ranks that own no hyperedges.
+and `CanWrite(GraphType)`, and the public `CreateReader`, `CreateHypergraphReader`,
+`CreateWriter` and `CreateHypergraphWriter` calls check those capabilities.
+Graphs and hypergraphs have separate reader interfaces: a `GraphReader` returns
+a `Graph`, a `HypergraphReader` returns a `Hypergraph`. Writer dispatch uses the
+result type, including on ranks that own no hyperedges.
 
-`CreateGraphReader(..., GraphType::HYPERGRAPH)` explicitly requires a hypergraph
-reader and errors before opening a graph-only input format. The `hmetis` reader
-satisfies this requirement and returns native hyperedges.
+`CreateGraphReader` and `CreateHypergraphReader` select the format by name or
+file extension and fail before opening the file if that format cannot read the
+requested kind. `ResolveInputType` decides from the format alone whether an input
+is a graph or a hypergraph; `hmetis` is read as a hypergraph.
 
 Programmatic callers that pass a configuration to `CreateConfigFromString` can set
 `output_graph.formats_explicit=true` to preserve an explicitly selected `edgelist`
@@ -80,9 +82,22 @@ By default vertices and hyperedges are independently balanced by count.
 Pin/degree balancing places boundaries between whole hyperedges/vertices; a
 large individual item can therefore cause imbalance. Zero-total workloads fall
 back to count balancing. Root-only and explicit vertex distributions are also
-supported. Each rank scans the text file to build an O(m) row/pin-prefix index;
-degree balancing additionally uses O(n) metadata. Pins are stored only for the
-rank's selected hyperedges. This is text parsing, not a binary random-access reader.
+supported.
+
+In-memory generation reads collectively and builds no global index. Each rank
+scans one line-aligned byte range of the file; the ranks combine their record,
+pin and vertex-weight counts with prefix sums and agree on the byte offsets
+where each rank's hyperedges begin. Every rank then parses only the hyperedges it
+owns and the vertex weights of its vertex range. Degree balancing selects vertex
+boundaries from byte-wise histograms of the pin IDs (at most eight reduction
+rounds) instead of storing per-vertex degrees, so its memory does not grow with
+`n`. Malformed input detected by any rank is reported on all ranks.
+
+Streaming and external-memory generation use virtual chunks rather than MPI
+ranks, so they cannot read collectively: each chunk scans the file on its own.
+This is correct but rescans the file once or twice per chunk, plus up to eight
+times more for degree balancing. This is text parsing, not a binary
+random-access reader.
 
 The native writer emits one row per hyperedge, expanding compact pin ranges
 and writing each vertex at most once in increasing ID order. Separate hyperedges
