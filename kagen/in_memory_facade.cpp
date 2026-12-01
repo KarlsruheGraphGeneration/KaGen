@@ -101,6 +101,9 @@ GeneratedInstance GenerateInMemory(
                           : "options request a graph; expected a hypergraph");
     }
     if (is_hypergraph) {
+        if (config.permute) {
+            throw ConfigurationError("Vertex permutation is not implemented for hypergraphs yet");
+        }
         representation = GraphRepresentation::CSR;
     }
 
@@ -156,9 +159,7 @@ GeneratedInstance GenerateInMemory(
                       << ")" << std::endl;
         }
     }
-    if (config.is_hypergraph && config.permute) {
-        throw ConfigurationError("Vertex permutation is not implemented for hypergraphs yet");
-    } else if (config.permute) {
+    if (config.permute) {
         generator->PermuteVertices(config, comm);
     }
 

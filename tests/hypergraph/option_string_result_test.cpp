@@ -21,5 +21,18 @@ TEST(OptionStringResult, TypedCallsRequireMatchingKind) {
     EXPECT_THROW(generator.GenerateGraphFromOptionString(hypergraph_options), ConfigurationError);
     EXPECT_THROW(generator.GenerateHypergraphFromOptionString(graph_options), ConfigurationError);
 }
+
+TEST(OptionStringResult, HypergraphCallsDoNotLeakIntoLaterGraphCalls) {
+    KaGen generator(MPI_COMM_WORLD);
+    generator.GenerateHRGG2D(32, 0.2, false);
+    EXPECT_NO_THROW(generator.GenerateDirectedPath(32, /*permute=*/true));
+    EXPECT_NO_THROW(generator.GenerateGraphFromOptionString(std::string(graph_options) + ";permute"));
+}
+
+TEST(OptionStringResult, RejectsHypergraphPermutation) {
+    KaGen generator(MPI_COMM_WORLD);
+    EXPECT_THROW(
+        generator.GenerateHypergraphFromOptionString(std::string(hypergraph_options) + ";permute"), std::exception);
+}
 } // namespace
 } // namespace kagen

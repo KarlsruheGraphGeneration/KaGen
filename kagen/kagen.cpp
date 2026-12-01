@@ -693,8 +693,9 @@ Graph KaGen::GenerateRGG3D_MR(const SInt m, const LPFloat r, const bool coordina
     return GenerateRGG3D_Impl(*config_, 0, m, r, coordinates, representation_, comm_);
 }
 namespace {
+// Takes a copy so that hypergraph settings do not leak into later calls on the same KaGen object.
 Hypergraph GenerateHRGG2D_Impl(
-    PGeneratorConfig& config, const SInt n, const SInt m, const LPFloat r, const bool coordinates,
+    PGeneratorConfig config, const SInt n, const SInt m, const LPFloat r, const bool coordinates,
     const GraphRepresentation representation, MPI_Comm comm) {
     config.generator     = GeneratorType::HRGG_2D;
     config.is_hypergraph = true;
@@ -926,14 +927,16 @@ Hypergraph KaGen::ReadHypergraphFromFile(
     std::string const& filename, const FileFormat format, const GraphDistribution distribution,
     const HypergraphEdgeDistribution hyperedge_distribution,
     const HypergraphVertexDistribution hypervertex_distribution) {
-    config_->generator                            = GeneratorType::FILE;
-    config_->is_hypergraph                        = true;
-    config_->input_graph.filename                 = filename;
-    config_->input_graph.format                   = format;
-    config_->input_graph.distribution             = distribution;
-    config_->input_graph.hyperedge_distribution   = hyperedge_distribution;
-    config_->input_graph.hypervertex_distribution = hypervertex_distribution;
-    return std::get<Hypergraph>(GenerateInMemory(*config_, representation_, comm_, InstanceKind::HYPERGRAPH));
+    // Use a copy so that forcing hypergraph input does not leak into later calls on the same KaGen object.
+    PGeneratorConfig config                     = *config_;
+    config.generator                            = GeneratorType::FILE;
+    config.is_hypergraph                        = true;
+    config.input_graph.filename                 = filename;
+    config.input_graph.format                   = format;
+    config.input_graph.distribution             = distribution;
+    config.input_graph.hyperedge_distribution   = hyperedge_distribution;
+    config.input_graph.hypervertex_distribution = hypervertex_distribution;
+    return std::get<Hypergraph>(GenerateInMemory(config, representation_, comm_, InstanceKind::HYPERGRAPH));
 }
 
 void KaGen::SetDefaults() {
