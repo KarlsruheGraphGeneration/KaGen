@@ -88,16 +88,19 @@ In-memory generation reads collectively and builds no global index. Each rank
 scans one line-aligned byte range of the file; the ranks combine their record,
 pin and vertex-weight counts with prefix sums and agree on the byte offsets
 where each rank's hyperedges begin. Every rank then parses only the hyperedges it
-owns and the vertex weights of its vertex range. Degree balancing selects vertex
-boundaries from byte-wise histograms of the pin IDs (at most eight reduction
-rounds) instead of storing per-vertex degrees, so its memory does not grow with
-`n`. Malformed input detected by any rank is reported on all ranks.
+owns and the vertex weights of its vertex range. For degree balancing,
+each rank counts degrees for a temporary block of `n / p` vertices, sends the
+counts of other blocks' vertices to their owners in one all-to-all exchange, and
+places the boundaries that fall into its block after a prefix sum. This needs
+`O(n / p)` memory per rank, which suits strong scaling, where `n / p` shrinks as
+`p` grows. Malformed input detected by any rank is reported on all ranks.
 
 Streaming and external-memory generation use virtual chunks rather than MPI
 ranks, so they cannot read collectively: each chunk scans the file on its own.
-This is correct but rescans the file once or twice per chunk, plus up to eight
-times more for degree balancing. This is text parsing, not a binary
-random-access reader.
+This is correct but rescans the file once or twice per chunk. Degree balancing
+needs the exchange of vertex degrees between ranks, so chunked reads balance
+vertex counts instead and print a warning; pin balancing of hyperedges works in
+both modes. This is text parsing, not a binary random-access reader.
 
 The native writer emits one row per hyperedge, expanding compact pin ranges
 and writing each vertex at most once in increasing ID order. Separate hyperedges

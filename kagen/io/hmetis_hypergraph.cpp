@@ -2,10 +2,12 @@
 
 #include "kagen/definitions.h"
 #include "kagen/io/buffered_writer.h"
+#include "kagen/tools/hash_map.h"
 #include "kagen/tools/utils.h"
 
-#include <bit>
 #include <charconv>
+#include <iostream>
+#include <numeric>
 
 namespace kagen {
 //
@@ -104,72 +106,93 @@ void Reduce(std::vector<SInt>& values, const MPI_Op op, const std::optional<MPI_
     }
 }
 
-template <typename ScanPins>
-VertexRange BalanceDegrees(
-    const SInt n, const SInt pins, const PEID rank, const PEID size, const std::optional<MPI_Comm> comm,
-    ScanPins scan_pins) {
+//! Degree-balanced vertex range for collective reading: count degrees in temporary equal-size
+//! vertex blocks, send counts for other blocks' vertices to their owners, and let every owner place the boundaries
+//! that fall into its block. Needs O(n / p) memory per rank and one all-to-all exchange.
+VertexRange BalanceDegreesCollectively(
+    const SInt n, const SInt pins, const std::vector<SInt>& local_pins, const PEID rank, const PEID size,
+    MPI_Comm comm) {
     if (pins == 0 || size == 1) {
         return ComputeRange(n, size, rank);
     }
-    struct Query {
-        SInt prefix;
-        SInt index;
+
+    // Blocks as in ComputeRange: the first n % size blocks hold one extra vertex.
+    const SInt chunk = n / size;
+    const SInt large = (n % size) * (chunk + 1);
+    auto       owner = [&](const SInt vertex) {
+        return static_cast<PEID>(vertex < large ? vertex / (chunk + 1) : n % size + (vertex - large) / chunk);
     };
-    const PEID         first = comm ? 0 : rank;
-    const PEID         last  = comm ? size : rank + 1;
-    const auto         count = static_cast<std::size_t>(last) - first + 1;
-    std::vector<Query> queries;
-    std::vector<SInt>  cuts(count, 0);
-    for (std::size_t i = 0; i < count; ++i) {
-        const auto boundary = first + static_cast<PEID>(i);
-        if (boundary == size) {
-            cuts[i] = n;
-        } else if (const auto target = ComputeRange(pins, size, boundary).first; target != 0) {
-            queries.push_back({0, target - 1});
+    const auto [first, end] = ComputeRange(n, size, rank);
+
+    // Count pins of the own block directly and aggregate the others per vertex, so that each remote vertex is sent
+    // once as a (vertex, count) pair.
+    std::vector<SInt> degrees(end - first, 0);
+    std::vector<SInt> send_sizes(size, 0);
+    std::vector<SInt> send_buffer;
+    {
+        HashMap<SInt, SInt> remote;
+        remote.set_empty_key(std::numeric_limits<SInt>::max()); // vertex IDs are < n
+        for (const SInt pin: local_pins) {
+            if (first <= pin && pin < end) {
+                ++degrees[pin - first];
+            } else {
+                ++remote[pin];
+            }
+        }
+        for (const auto& [vertex, count]: remote) {
+            send_sizes[owner(vertex)] += 2;
+        }
+        std::vector<SInt> offsets(size);
+        std::exclusive_scan(send_sizes.begin(), send_sizes.end(), offsets.begin(), SInt{0});
+        send_buffer.resize(offsets.back() + send_sizes.back());
+        for (const auto& [vertex, count]: remote) {
+            auto& offset           = offsets[owner(vertex)];
+            send_buffer[offset++] = vertex;
+            send_buffer[offset++] = count;
         }
     }
 
-    // The first degree prefix >= target ends just after the (target - 1)th
-    // pin in vertex order. Select those pins a byte at a time using only
-    // histograms for prefixes that still contain a requested boundary.
-    constexpr std::size_t buckets = 256;
-    for (int shift = (static_cast<int>(std::bit_width(n)) - 1) / 8 * 8; shift >= 0 && !queries.empty(); shift -= 8) {
-        std::vector<SInt> keys;
-        for (const auto& query: queries) {
-            if (keys.empty() || keys.back() != query.prefix) {
-                keys.push_back(query.prefix);
-            }
+    SInt largest = send_sizes.empty() ? 0 : *std::max_element(send_sizes.begin(), send_sizes.end());
+    MPI_Allreduce(MPI_IN_PLACE, &largest, 1, KAGEN_MPI_SINT, MPI_MAX, comm);
+    if (largest > static_cast<SInt>(std::numeric_limits<int>::max())) {
+        throw IOError("hMetis degree exchange exceeds MPI count limits");
+    }
+    std::vector<int> send_counts(send_sizes.begin(), send_sizes.end());
+    std::vector<int> recv_counts(size);
+    MPI_Alltoall(send_counts.data(), 1, MPI_INT, recv_counts.data(), 1, MPI_INT, comm);
+    std::vector<int> send_displs(size), recv_displs(size);
+    std::exclusive_scan(send_counts.begin(), send_counts.end(), send_displs.begin(), 0);
+    std::exclusive_scan(recv_counts.begin(), recv_counts.end(), recv_displs.begin(), 0);
+    std::vector<SInt> recv_buffer(static_cast<std::size_t>(recv_displs.back()) + recv_counts.back());
+    MPI_Alltoallv(
+        send_buffer.data(), send_counts.data(), send_displs.data(), KAGEN_MPI_SINT, recv_buffer.data(),
+        recv_counts.data(), recv_displs.data(), KAGEN_MPI_SINT, comm);
+    send_buffer = {};
+    for (std::size_t i = 0; i < recv_buffer.size(); i += 2) {
+        degrees[recv_buffer[i] - first] += recv_buffer[i + 1];
+    }
+
+    // Walk the block with the number of pins before it. Boundary r is the first vertex with at least the r-th
+    // target's pins in front of it; candidates from later blocks are larger, so the minimum over all ranks wins.
+    SInt prefix = 0;
+    SInt block  = std::accumulate(degrees.begin(), degrees.end(), SInt{0});
+    MPI_Exscan(&block, &prefix, 1, KAGEN_MPI_SINT, MPI_SUM, comm);
+    if (rank == 0) {
+        prefix = 0;
+    }
+    std::vector<SInt> boundaries(static_cast<std::size_t>(size) + 1, n);
+    boundaries.front() = 0;
+    PEID cut           = 1;
+    for (SInt v = 0; v <= degrees.size(); ++v) {
+        while (cut < size && ComputeRange(pins, size, cut).first <= prefix) {
+            boundaries[cut++] = first + v;
         }
-        std::vector<SInt> histogram(keys.size() * buckets, 0);
-        scan_pins([&](const SInt pin) {
-            const SInt key = (pin >> shift) & ~SInt{buckets - 1};
-            const auto it  = std::lower_bound(keys.begin(), keys.end(), key);
-            if (it != keys.end() && *it == key) {
-                histogram[(it - keys.begin()) * buckets + ((pin >> shift) % buckets)]++;
-            }
-        });
-        Reduce(histogram, MPI_SUM, comm);
-        std::size_t key = 0;
-        for (auto& query: queries) {
-            while (query.prefix != keys[key]) {
-                ++key;
-            }
-            const auto* counts = histogram.data() + key * buckets;
-            SInt        bucket = 0;
-            while (query.index >= counts[bucket]) {
-                query.index -= counts[bucket++];
-            }
-            query.prefix = (query.prefix | bucket) << (shift == 0 ? 0 : 8);
+        if (v < degrees.size()) {
+            prefix += degrees[v];
         }
     }
-    std::size_t selected = 0;
-    for (std::size_t i = 0; i < count; ++i) {
-        const auto boundary = first + static_cast<PEID>(i);
-        if (boundary < size && ComputeRange(pins, size, boundary).first != 0) {
-            cuts[i] = queries[selected++].prefix + 1;
-        }
-    }
-    return {cuts[rank - first], cuts[rank - first + 1]};
+    MPI_Allreduce(MPI_IN_PLACE, boundaries.data(), size + 1, KAGEN_MPI_SINT, MPI_MIN, comm);
+    return {boundaries[rank], boundaries[rank + 1]};
 }
 } // namespace
 
@@ -224,8 +247,14 @@ Hypergraph HmetisHypergraphReader::ReadImpl(
         throw IOError("invalid hMetis reader rank/size");
     }
     const bool root    = config.distribution == GraphDistribution::ROOT;
-    const bool degrees = !root && config.distribution != GraphDistribution::EXPLICIT && size > 1
-                         && config.hypervertex_distribution == HypergraphVertexDistribution::BALANCE_DEGREES;
+    const bool degrees_requested = !root && config.distribution != GraphDistribution::EXPLICIT && size > 1
+                                   && config.hypervertex_distribution == HypergraphVertexDistribution::BALANCE_DEGREES;
+    // Degree balancing exchanges vertex degrees between ranks. Chunks read without a communicator (streaming and
+    // external memory) balance vertex counts instead.
+    const bool degrees = degrees_requested && comm.has_value();
+    if (degrees_requested && !comm && rank == 0) {
+        std::cerr << "Warning: hMetis degree balancing needs in-memory generation; balancing vertex counts instead\n";
+    }
     const bool balance_pins =
         !root && size > 1 && config.hyperedge_distribution == HypergraphEdgeDistribution::BALANCE_PINS;
 
@@ -300,7 +329,7 @@ Hypergraph HmetisHypergraphReader::ReadImpl(
                 if (!balance_pins) {
                     find_cut(cut, record, position);
                 }
-                if (!comm || balance_pins) {
+                if (balance_pins) {
                     ScanEdge(line, n_, has_edge_weights_, [&](SInt) { ++local_pins; });
                 }
             } else {
@@ -361,18 +390,10 @@ Hypergraph HmetisHypergraphReader::ReadImpl(
     });
 
     if (degrees) {
-        if (comm && !balance_pins) {
+        if (!balance_pins) {
             total_pins = Prefixes(graph.hyperedge_pins.size(), comm).back();
         }
-        vertices = BalanceDegrees(n_, total_pins, rank, size, comm, [&](auto visit) {
-            if (comm) {
-                std::for_each(graph.hyperedge_pins.begin(), graph.hyperedge_pins.end(), visit);
-            } else {
-                ScanRecords(toker_, body_position_, edge_end, [&](auto, const auto line) {
-                    ScanEdge(line, n_, has_edge_weights_, visit);
-                });
-            }
-        });
+        vertices = BalanceDegreesCollectively(n_, total_pins, graph.hyperedge_pins, rank, size, *comm);
     }
     graph.vertex_range = vertices;
     if (has_vertex_weights_) {

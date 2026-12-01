@@ -13,6 +13,7 @@
 
 #include <filesystem>
 #include <fstream>
+#include <random>
 #include <sstream>
 
 using namespace kagen;
@@ -201,8 +202,11 @@ TEST_F(HmetisIOTest, CollectiveByteRangesMatchIndependentReads) {
             auto reader = CreateHypergraphReader(FileFormat::HMETIS, config, reversed_rank, size);
             const auto collective  = reader->Read(config, comm);
             const auto independent = reader->Read(config, reversed_rank, size);
-            EXPECT_EQ(collective.vertex_range, independent.vertex_range);
-            EXPECT_EQ(collective.vertex_weights, independent.vertex_weights);
+            // Chunked (independent) reads balance vertex counts instead of degrees.
+            if (vertices == HypergraphVertexDistribution::BALANCE_VERTICES) {
+                EXPECT_EQ(collective.vertex_range, independent.vertex_range);
+                EXPECT_EQ(collective.vertex_weights, independent.vertex_weights);
+            }
             EXPECT_EQ(collective.hyperedge_offsets, independent.hyperedge_offsets);
             EXPECT_EQ(collective.hyperedge_pins, independent.hyperedge_pins);
         }
@@ -210,20 +214,66 @@ TEST_F(HmetisIOTest, CollectiveByteRangesMatchIndependentReads) {
     MPI_Comm_free(&comm);
 }
 
-TEST_F(HmetisIOTest, DegreeBalancingHandlesAHugeSparseVertexSpace) {
-    constexpr SInt n = 1ULL << 48;
-    const auto path = Put("3 " + std::to_string(n) + "\n257\n" + std::to_string(n) + "\n257\n");
+TEST_F(HmetisIOTest, DegreeBalancingMatchesDirectDegreePrefixesOnSkewedInput) {
+    // Skewed pins (squared uniform IDs) and an n that does not divide evenly across most rank counts. The expected
+    // boundaries come from a sequential degree array: rank r starts at the first vertex with at least
+    // ComputeRange(P, p, r).first pins in front of it.
+    constexpr SInt     n = 1009, m = 600;
+    std::mt19937_64    gen(7);
+    std::ostringstream input;
+    std::vector<SInt>  degrees(n, 0);
+    SInt               total_pins = 0;
+    input << m << ' ' << n << '\n';
+    for (SInt e = 0; e < m; ++e) {
+        const auto pins = 1 + gen() % 6;
+        for (SInt i = 0; i < pins; ++i) {
+            const double u   = std::uniform_real_distribution<double>(0.0, 1.0)(gen);
+            const SInt   pin = static_cast<SInt>(u * u * n) % n;
+            ++degrees[pin];
+            ++total_pins;
+            input << pin + 1 << (i + 1 < pins ? ' ' : '\n');
+        }
+    }
+    const auto path = Put(input.str());
+
+    std::vector<SInt> cuts(size + 1, n);
+    cuts.front() = 0;
+    SInt prefix  = 0;
+    PEID cut     = 1;
+    for (SInt v = 0; v <= n; ++v) {
+        while (cut < size && ComputeRange(total_pins, size, cut).first <= prefix) {
+            cuts[cut++] = v;
+        }
+        if (v < n) {
+            prefix += degrees[v];
+        }
+    }
+    const VertexRange expected{cuts[rank], cuts[rank + 1]};
+
+    for (const auto edges: {HypergraphEdgeDistribution::BALANCE_EDGES, HypergraphEdgeDistribution::BALANCE_PINS}) {
+        InputGraphConfig config;
+        config.filename                 = path;
+        config.hyperedge_distribution   = edges;
+        config.hypervertex_distribution = HypergraphVertexDistribution::BALANCE_DEGREES;
+        auto reader                     = CreateHypergraphReader(FileFormat::HMETIS, config, rank, size);
+        EXPECT_EQ(reader->Read(config, MPI_COMM_WORLD).vertex_range, expected);
+        // Chunked reads fall back to balancing vertex counts.
+        EXPECT_EQ(reader->Read(config, rank, size).vertex_range, ComputeRange(n, size, rank));
+    }
+}
+
+TEST_F(HmetisIOTest, DegreeBalancingHandlesSparseVertexSpaces) {
+    // Pins 257, n, 257 in a sparse vertex space: the cuts depend only on pin positions.
+    constexpr SInt n    = SInt{1} << 20;
+    const auto     path = Put("3 " + std::to_string(n) + "\n257\n" + std::to_string(n) + "\n257\n");
     InputGraphConfig config;
-    config.filename = path;
+    config.filename                 = path;
     config.hypervertex_distribution = HypergraphVertexDistribution::BALANCE_DEGREES;
-    auto reader = CreateHypergraphReader(FileFormat::HMETIS, config, rank, size);
-    const auto independent = reader->Read(config, rank, size);
-    const auto collective  = reader->Read(config, MPI_COMM_WORLD);
+    auto reader                     = CreateHypergraphReader(FileFormat::HMETIS, config, rank, size);
     const auto [first_pin, end_pin] = ComputeRange(3, size, rank);
-    const SInt cuts[] = {0, 257, 257, n};
+    const SInt        cuts[]        = {0, 257, 257, n};
     const VertexRange expected{cuts[first_pin], rank + 1 == size ? n : cuts[end_pin]};
-    EXPECT_EQ(independent.vertex_range, expected);
-    EXPECT_EQ(collective.vertex_range, expected);
+    EXPECT_EQ(reader->Read(config, MPI_COMM_WORLD).vertex_range, expected);
 }
 
 TEST_F(HmetisIOTest, CollectiveReadRejectsMalformedDataOnEveryRank) {
