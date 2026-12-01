@@ -1,5 +1,6 @@
 #include "kagen/definitions.h"
 #include "kagen/external_memory_facade.h"
+#include "kagen/generators/generator.h"
 #include "kagen/in_memory_facade.h"
 #include "kagen/io.h"
 #include "kagen/io/hmetis_hypergraph.h"
@@ -348,6 +349,47 @@ TEST_F(HmetisIOTest, PublicOptionStringReaderPreservesWeightsAndDropOptions) {
     graph = std::get<Hypergraph>(GenerateInMemory(config, GraphRepresentation::EDGE_LIST, MPI_COMM_WORLD));
     EXPECT_TRUE(graph.vertex_weights.empty());
     EXPECT_TRUE(graph.hyperedge_weights.empty());
+}
+
+TEST_F(HmetisIOTest, ReadHypergraphFromFileMatchesTheOptionStringReader) {
+    const auto path = Put(Tiny(11));
+    KaGen      generator(MPI_COMM_WORLD);
+    for (const auto edges: {HypergraphEdgeDistribution::BALANCE_EDGES, HypergraphEdgeDistribution::BALANCE_PINS}) {
+        for (const auto vertices:
+             {HypergraphVertexDistribution::BALANCE_VERTICES, HypergraphVertexDistribution::BALANCE_DEGREES}) {
+            const auto read = generator.ReadHypergraphFromFile(
+                path, FileFormat::HMETIS, GraphDistribution::BALANCE_VERTICES, edges, vertices);
+            const auto expected = generator.GenerateHypergraphFromOptionString(
+                "file;quiet;filename=" + path + ";input_format=hmetis;hyperedge_distribution="
+                + (edges == HypergraphEdgeDistribution::BALANCE_PINS ? "balance-pins" : "balance-edges")
+                + ";hypervertex_distribution="
+                + (vertices == HypergraphVertexDistribution::BALANCE_DEGREES ? "balance-degrees"
+                                                                             : "balance-vertices"));
+            EXPECT_EQ(read.vertex_range, expected.vertex_range);
+            EXPECT_EQ(read.hyperedge_offsets, expected.hyperedge_offsets);
+            EXPECT_EQ(read.hyperedge_pins, expected.hyperedge_pins);
+            EXPECT_EQ(read.vertex_weights, expected.vertex_weights);
+            EXPECT_EQ(read.hyperedge_weights, expected.hyperedge_weights);
+        }
+    }
+    const auto root = generator.ReadHypergraphFromFile(path, FileFormat::HMETIS, GraphDistribution::ROOT);
+    EXPECT_EQ(root.NumberOfLocalHyperedges(), rank == 0 ? 4 : 0);
+}
+
+TEST_F(HmetisIOTest, ReadFromFileAndReadHypergraphFromFileRejectTheOtherKind) {
+    const auto hypergraph_path = Put(Tiny(0));
+    const auto graph_path      = Put("3 2\n2\n1 3\n2\n", "input.metis");
+    KaGen      generator(MPI_COMM_WORLD);
+    EXPECT_THROW(generator.ReadFromFile(hypergraph_path, FileFormat::HMETIS, GraphDistribution::BALANCE_VERTICES),
+                 ConfigurationError);
+    EXPECT_THROW(generator.ReadHypergraphFromFile(graph_path, FileFormat::METIS), IOError);
+
+    // A hypergraph read must not leave the next graph read requiring hypergraph input.
+    generator.ReadHypergraphFromFile(hypergraph_path, FileFormat::HMETIS);
+    const auto graph = generator.ReadFromFile(graph_path, FileFormat::METIS, GraphDistribution::BALANCE_VERTICES);
+    SInt       n     = graph.NumberOfLocalVertices();
+    MPI_Allreduce(MPI_IN_PLACE, &n, 1, KAGEN_MPI_SINT, MPI_SUM, MPI_COMM_WORLD);
+    EXPECT_EQ(n, 3);
 }
 
 TEST_F(HmetisIOTest, ExternalMemoryRoundTripPreservesBothWeightArrays) {

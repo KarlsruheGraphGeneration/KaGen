@@ -198,6 +198,10 @@ enum class GraphDistribution {
 
 std::unordered_map<std::string, GraphDistribution> GetGraphDistributionMap();
 
+//! Hypergraph input distributes hyperedges and vertices independently.
+enum class HypergraphEdgeDistribution { BALANCE_EDGES, BALANCE_PINS };
+enum class HypergraphVertexDistribution { BALANCE_VERTICES, BALANCE_DEGREES };
+
 std::ostream& operator<<(std::ostream& out, GraphDistribution distribution);
 
 enum class EdgeWeightGeneratorType {
@@ -566,6 +570,18 @@ public:
     Graph GenerateRMAT(SInt n, SInt m, LPFloat a, LPFloat b, LPFloat c, bool directed = false, bool self_loops = false);
 
     Graph ReadFromFile(std::string const& filename, const FileFormat format, const GraphDistribution distribution);
+
+    /*!
+     * Read a hypergraph file collectively on this object's communicator.
+     *
+     * `distribution` selects root-only, explicit or balanced input; for balanced input, hyperedges and vertices are
+     * distributed independently according to `hyperedge_distribution` and `hypervertex_distribution`.
+     */
+    Hypergraph ReadHypergraphFromFile(
+        std::string const& filename, FileFormat format,
+        GraphDistribution            distribution             = GraphDistribution::BALANCE_VERTICES,
+        HypergraphEdgeDistribution   hyperedge_distribution   = HypergraphEdgeDistribution::BALANCE_EDGES,
+        HypergraphVertexDistribution hypervertex_distribution = HypergraphVertexDistribution::BALANCE_VERTICES);
 
 private:
     void SetDefaults();

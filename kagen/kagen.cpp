@@ -915,10 +915,25 @@ Graph KaGen::GenerateRMAT(
 
 Graph KaGen::ReadFromFile(std::string const& filename, const FileFormat format, const GraphDistribution distribution) {
     config_->generator                = GeneratorType::FILE;
+    config_->is_hypergraph            = false;
     config_->input_graph.filename     = filename;
     config_->input_graph.format       = format;
     config_->input_graph.distribution = distribution;
-    return std::get<Graph>(GenerateInMemory(*config_, representation_, comm_));
+    return std::get<Graph>(GenerateInMemory(*config_, representation_, comm_, InstanceKind::GRAPH));
+}
+
+Hypergraph KaGen::ReadHypergraphFromFile(
+    std::string const& filename, const FileFormat format, const GraphDistribution distribution,
+    const HypergraphEdgeDistribution hyperedge_distribution,
+    const HypergraphVertexDistribution hypervertex_distribution) {
+    config_->generator                            = GeneratorType::FILE;
+    config_->is_hypergraph                        = true;
+    config_->input_graph.filename                 = filename;
+    config_->input_graph.format                   = format;
+    config_->input_graph.distribution             = distribution;
+    config_->input_graph.hyperedge_distribution   = hyperedge_distribution;
+    config_->input_graph.hypervertex_distribution = hypervertex_distribution;
+    return std::get<Hypergraph>(GenerateInMemory(*config_, representation_, comm_, InstanceKind::HYPERGRAPH));
 }
 
 void KaGen::SetDefaults() {

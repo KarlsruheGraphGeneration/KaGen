@@ -41,8 +41,6 @@ struct ImageMeshConfig {
     SInt                 rows_per_pe          = 0;
 };
 
-enum class HypergraphEdgeDistribution { BALANCE_EDGES, BALANCE_PINS };
-enum class HypergraphVertexDistribution { BALANCE_VERTICES, BALANCE_DEGREES };
 
 std::unordered_map<std::string, HypergraphEdgeDistribution> GetHypergraphEdgeDistributionMap();
 std::unordered_map<std::string, HypergraphVertexDistribution> GetHypergraphVertexDistributionMap();
