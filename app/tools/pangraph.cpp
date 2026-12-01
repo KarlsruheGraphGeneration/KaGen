@@ -2,6 +2,7 @@
 
 #include "kagen/context.h"
 #include "kagen/io.h"
+#include "kagen/io/hmetis.h"
 #include "kagen/kagen.h"
 #include "kagen/tools/utils.h"
 
@@ -301,6 +302,8 @@ int main(int argc, char* argv[]) {
 
     std::vector<SInt> vertex_distribution(config.num_chunks + 1);
     GraphInfo         info;
+    // hMetis writes one record per undirected edge; count them where global_m is counted.
+    SInt hmetis_records = 0;
 
     // We only need to count the number of vertices in advance if we work with external memory -- otherwise, we will
     // integrate this information after reading the graph
@@ -368,6 +371,7 @@ int main(int argc, char* argv[]) {
         }
 
         info.global_m += graph.edges.size();
+        hmetis_records += CountHmetisGraphRecords(graph, false);
         info.has_vertex_weights |= !graph.vertex_weights.empty();
         info.has_edge_weights |= !graph.edge_weights.empty();
 
@@ -383,7 +387,8 @@ int main(int argc, char* argv[]) {
                     std::cout << "filtering self loops ... " << std::flush;
                 }
                 RemoveSelfLoops(graph);
-                info.global_m = graph.edges.size();
+                info.global_m  = graph.edges.size();
+                hmetis_records = CountHmetisGraphRecords(graph, false);
             }
 
             in_memory_graph = std::move(graph);
@@ -399,7 +404,8 @@ int main(int argc, char* argv[]) {
     }
 
     if (config.add_reverse_edges) {
-        info.global_m = 0;
+        info.global_m  = 0;
+        hmetis_records = 0;
 
         for (int chunk = 0; chunk < config.num_chunks; ++chunk) {
             if (!config.quiet) {
@@ -419,6 +425,7 @@ int main(int argc, char* argv[]) {
 
             RemoveMultiEdges(graph);
             info.global_m += graph.edges.size();
+            hmetis_records += CountHmetisGraphRecords(graph, false);
 
             if (config.num_chunks == 1) {
                 in_memory_graph = std::move(graph);
@@ -501,6 +508,10 @@ int main(int argc, char* argv[]) {
                 pass_info.local_m   = graph.NumberOfLocalEdges();
                 pass_info.offset_n  = offset_n;
                 pass_info.offset_m  = offset_m;
+                if (format == FileFormat::HMETIS) {
+                    // The writer only derives this itself in Prepare(), which runs for collective output.
+                    pass_info.global_m = hmetis_records;
+                }
                 offset_n += pass_info.local_n;
                 offset_m += pass_info.local_m;
 
