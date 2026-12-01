@@ -11,7 +11,7 @@ public:
     static void ValidateOutputConfig(const OutputGraphConfig& config);
 
 protected:
-    void WriteHeader(const std::string& filename) final;
+    void WriteHeader(const std::string& filename, SInt n, SInt m) final;
 };
 
 class ZoltanFactory : public FileFormatFactory {

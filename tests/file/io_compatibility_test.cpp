@@ -22,22 +22,11 @@ Hypergraph MakeHypergraph() {
     return graph;
 }
 
-class HypergraphReader : public GraphReader {
+class TestHypergraphReader : public HypergraphReader {
 public:
-    GraphType Type() const override {
-        return GraphType::HYPERGRAPH;
-    }
-    GraphSize ReadSize() override {
-        return {4, 1};
-    }
-    Graph Read(SInt, SInt, SInt, GraphRepresentation) override {
-        throw IOError("test reader has no graph representation");
-    }
-    Hypergraph ReadHypergraph(const InputGraphConfig&, PEID, PEID) override {
+    using HypergraphReader::Read;
+    Hypergraph Read(const InputGraphConfig&, PEID, PEID) override {
         return MakeHypergraph();
-    }
-    SInt FindNodeByEdge(SInt) override {
-        return 0;
     }
 };
 
@@ -52,8 +41,8 @@ public:
     }
 
 protected:
-    std::unique_ptr<GraphReader> CreateReaderImpl(const InputGraphConfig&, PEID, PEID) const override {
-        return std::make_unique<HypergraphReader>();
+    std::unique_ptr<HypergraphReader> CreateHypergraphReaderImpl(const InputGraphConfig&, PEID, PEID) const override {
+        return std::make_unique<TestHypergraphReader>();
     }
 };
 
@@ -118,23 +107,22 @@ TEST(IOCompatibility, RejectsGraphReadersForExplicitHypergraphInputBeforeOpening
     for (const auto format:
          {FileFormat::METIS, FileFormat::PARHIP, FileFormat::PLAIN_EDGE_LIST, FileFormat::WEIGHTED_BINARY_EDGE_LIST,
           FileFormat::NETD_ARE}) {
-        EXPECT_THROW(CreateGraphReader(format, config, 0, 1, GraphType::HYPERGRAPH), IOError) << format;
+        EXPECT_THROW(CreateHypergraphReader(format, config, 0, 1), IOError) << format;
     }
-    EXPECT_THROW(CreateGraphReader("/missing/input.metis", config, 0, 1, GraphType::HYPERGRAPH), IOError);
+    EXPECT_THROW(CreateHypergraphReader("/missing/input.metis", config, 0, 1), IOError);
 }
 
 TEST(IOCompatibility, RejectsHypergraphReaderToGraphOnlyWriter) {
     HypergraphReaderFactory factory;
-    auto                    reader = factory.CreateReader({}, 0, 1, GraphType::HYPERGRAPH);
-    EXPECT_EQ(reader->Type(), GraphType::HYPERGRAPH);
-    const auto hypergraph = reader->ReadHypergraph({}, 0, 1);
+    auto                    reader     = factory.CreateHypergraphReader({}, 0, 1);
+    const auto              hypergraph = reader->Read({}, 0, 1);
     EXPECT_EQ(hypergraph.NumberOfLocalHyperedges(), 1);
     GraphInfo info;
     info.global_n = hypergraph.NumberOfLocalVertices();
     info.global_m = hypergraph.NumberOfLocalHyperedges();
     EXPECT_THROW(GetGraphFormatFactory(FileFormat::METIS)->CreateHypergraphWriter({}, hypergraph, info, 0, 1), IOError);
     EXPECT_NO_THROW(GetGraphFormatFactory(FileFormat::HMETIS)->CreateHypergraphWriter({}, hypergraph, info, 0, 1));
-    EXPECT_THROW(factory.CreateReader({}, 0, 1, GraphType::GRAPH), IOError);
+    EXPECT_THROW(factory.CreateReader({}, 0, 1), IOError);
 }
 
 TEST(IOCompatibility, RecognizesRangeOnlyHypergraphs) {

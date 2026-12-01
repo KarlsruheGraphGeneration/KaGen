@@ -146,6 +146,10 @@ public:
     virtual PGeneratorConfig NormalizeParameters(PGeneratorConfig config, PEID rank, PEID size, bool output) const;
 
     virtual std::unique_ptr<Generator> Create(const PGeneratorConfig& config, PEID rank, PEID size) const = 0;
+    virtual std::unique_ptr<Generator>
+    CreateCollectively(const PGeneratorConfig& config, PEID rank, PEID size, MPI_Comm) const {
+        return Create(config, rank, size);
+    }
 
 protected:
     void EnsureSquarePowerOfTwoChunkSize(PGeneratorConfig& config, PEID size, bool output) const;

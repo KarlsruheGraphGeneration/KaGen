@@ -22,7 +22,7 @@ ZoltanWriter::ZoltanWriter(
     }
 }
 
-void ZoltanWriter::WriteHeader(const std::string& filename) {
+void ZoltanWriter::WriteHeader(const std::string& filename, SInt, SInt) {
     // Specification and reference reader:
     // https://github.com/sandialabs/Zoltan/blob/main/src/driver/dr_hg_readfile.c
     BufferedTextOutput<> out(tag::append, filename);

@@ -39,7 +39,8 @@ public:
     }
 
 protected:
-    std::unique_ptr<GraphReader> CreateReaderImpl(const InputGraphConfig& config, PEID rank, PEID size) const final;
+    std::unique_ptr<HypergraphReader>
+    CreateHypergraphReaderImpl(const InputGraphConfig& config, PEID rank, PEID size) const final;
     std::unique_ptr<GraphWriter> CreateWriterImpl(
         const OutputGraphConfig& config, Graph& graph, GraphInfo info, const PEID rank, const PEID size) const final;
     std::unique_ptr<GraphWriter> CreateHypergraphWriterImpl(

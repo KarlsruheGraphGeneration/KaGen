@@ -39,9 +39,6 @@ public:
 
     virtual ~GraphReader() = default;
 
-    virtual GraphType Type() const { return GraphType::GRAPH; }
-    virtual Hypergraph ReadHypergraph(const InputGraphConfig& config, PEID rank, PEID size);
-
     /*!
      * Should return the number of vertices and the number of edges in the graph. If the size of the graph can not be
      * determined without reading the graph, the reader should report the `ReaderDeficits::UNKNOWN_NUM_VERTICES` and/or
@@ -67,8 +64,6 @@ public:
      */
     virtual Graph Read(SInt from_vertex, SInt to_vertex, SInt to_edge, GraphRepresentation representation) = 0;
 
-    // Hypergraphs distribute vertices and hyperedges independently.
-
     /*!
      * Finds the tail vertex of the given edge ID.
      *
@@ -84,6 +79,21 @@ public:
     bool HasDeficit(const ReaderDeficits deficit) const {
         return Deficits() & deficit;
     }
+};
+
+/*!
+ * Reader for hypergraph formats. Unlike graphs, hypergraphs distribute vertices and hyperedges independently, so the
+ * reader receives the full input configuration and decides both ranges itself.
+ */
+class HypergraphReader {
+public:
+    virtual ~HypergraphReader() = default;
+
+    //! Read one logical slice independently of other ranks or chunks.
+    virtual Hypergraph Read(const InputGraphConfig& config, PEID rank, PEID size) = 0;
+
+    //! Read collectively on the given communicator; defaults to an independent read of this rank's slice.
+    virtual Hypergraph Read(const InputGraphConfig& config, MPI_Comm comm);
 };
 
 struct GraphInfo {
@@ -172,6 +182,15 @@ protected:
     Graph& graph_;
 };
 
+class StandardHypergraphWriter : public StandardWriter {
+public:
+    StandardHypergraphWriter(
+        const OutputGraphConfig& config, const Hypergraph& hypergraph, GraphInfo info, PEID rank, PEID size);
+
+protected:
+    const Hypergraph& hypergraph_;
+};
+
 /*!
  * Factory responsible for creating reader and writer objects for a file format.
  */
@@ -190,9 +209,9 @@ public:
     virtual bool CanRead(GraphType) const { return false; }
     virtual bool CanWrite(GraphType) const { return false; }
 
-    std::unique_ptr<GraphReader> CreateReader(
-        const InputGraphConfig& config, PEID rank, PEID size,
-        std::optional<GraphType> required_type = std::nullopt) const;
+    std::unique_ptr<GraphReader> CreateReader(const InputGraphConfig& config, PEID rank, PEID size) const;
+    std::unique_ptr<HypergraphReader>
+    CreateHypergraphReader(const InputGraphConfig& config, PEID rank, PEID size) const;
     std::unique_ptr<GraphWriter>
     CreateWriter(const OutputGraphConfig& config, Graph& graph, GraphInfo info, PEID rank, PEID size) const;
     std::unique_ptr<GraphWriter> CreateWriterForInstance(
@@ -202,6 +221,9 @@ public:
 
 protected:
     virtual std::unique_ptr<GraphReader> CreateReaderImpl(const InputGraphConfig&, PEID, PEID) const {
+        return nullptr;
+    }
+    virtual std::unique_ptr<HypergraphReader> CreateHypergraphReaderImpl(const InputGraphConfig&, PEID, PEID) const {
         return nullptr;
     }
     virtual std::unique_ptr<GraphWriter> CreateWriterImpl(

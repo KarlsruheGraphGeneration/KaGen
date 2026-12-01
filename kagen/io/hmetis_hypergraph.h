@@ -3,49 +3,42 @@
 #include "kagen/io/graph_format.h"
 #include "kagen/io/mmap_toker.h"
 
+#include <optional>
+
 namespace kagen {
 // Adapted from DistHGP's hMetis reader (Jannick Borowitz), itself based on
 // KaMinPar's distributed METIS parser. Uses KaGen's mmap/token and range helpers.
-class HmetisHypergraphReader : public GraphReader {
+class HmetisHypergraphReader : public HypergraphReader {
 public:
     explicit HmetisHypergraphReader(const std::string& filename);
-    GraphType Type() const final;
-    GraphSize ReadSize() final;
-    Graph     Read(SInt from_vertex, SInt to_vertex, SInt to_edge, GraphRepresentation representation) final;
-    Hypergraph ReadHypergraph(const InputGraphConfig& config, PEID rank, PEID size) final;
-    SInt      FindNodeByEdge(SInt edge) final;
+    Hypergraph Read(const InputGraphConfig& config, PEID rank, PEID size) final;
+    Hypergraph Read(const InputGraphConfig& config, MPI_Comm comm) final;
 
 private:
-    void  BuildIndex(bool degrees);
-    Hypergraph ReadSlice(VertexRange vertices, VertexRange hyperedges);
+    Hypergraph ReadImpl(const InputGraphConfig& config, PEID rank, PEID size, std::optional<MPI_Comm> comm);
 
-    MappedFileToker          toker_;
-    SInt                     n_                       = 0;
-    SInt                     m_                       = 0;
-    bool                     has_vertex_weights_      = false;
-    bool                     has_edge_weights_        = false;
-    bool                     indexed_                 = false;
-    std::size_t              body_position_           = 0;
-    std::size_t              vertex_weights_position_ = 0;
-    std::vector<std::size_t> edge_positions_;
-    std::vector<SInt>        pin_offsets_;
-    std::vector<SInt>        degree_offsets_;
+    MappedFileToker toker_;
+    SInt            n_                  = 0;
+    SInt            m_                  = 0;
+    bool            has_vertex_weights_ = false;
+    bool            has_edge_weights_   = false;
+    std::size_t     body_position_      = 0;
 };
 
-class HmetisHypergraphWriter : public GraphWriter {
+class HmetisHypergraphWriter : public StandardHypergraphWriter {
 public:
-    HmetisHypergraphWriter(const OutputGraphConfig& config, const Hypergraph& hypergraph, GraphInfo info, PEID rank, PEID size,
+    HmetisHypergraphWriter(
+        const OutputGraphConfig& config, const Hypergraph& hypergraph, GraphInfo info, PEID rank, PEID size,
         bool canonicalize_pins = true);
-    bool Write(int pass, const std::string& filename) final;
 
 protected:
-    virtual void WriteHeader(const std::string& filename);
-    const Hypergraph& hypergraph_;
+    void WriteHeader(const std::string& filename, SInt n, SInt m) override;
+    bool WriteBody(const std::string& filename) final;
+    // All ranks append their vertex weights, in rank/vertex order, after all edge rows.
+    void WriteFooter(const std::string& filename) final;
+    bool WritesFooterOnEveryRank() const final { return true; }
 
 private:
-    void WriteBody(const std::string& filename);
-    void WriteFooter(const std::string& filename);
-
     bool canonicalize_pins_;
 };
 

@@ -73,8 +73,8 @@ protected:
     Hypergraph Full(const std::string& path) {
         InputGraphConfig config;
         config.filename = path;
-        auto reader     = CreateGraphReader(FileFormat::HMETIS, config, 0, 1, GraphType::HYPERGRAPH);
-        return reader->ReadHypergraph(config, 0, 1);
+        auto reader     = CreateHypergraphReader(FileFormat::HMETIS, config, 0, 1);
+        return reader->Read(config, 0, 1);
     }
     void CheckTiny(const Hypergraph& graph, const int format, const bool canonical = false) {
         EXPECT_EQ(graph.vertex_range, (VertexRange{0, 7}));
@@ -92,8 +92,8 @@ protected:
     Hypergraph Distributed(const std::string& path, const InputGraphConfig& settings = {}) {
         auto config     = settings;
         config.filename = path;
-        auto reader     = CreateGraphReader(FileFormat::HMETIS, config, rank, size);
-        return reader->ReadHypergraph(config, rank, size);
+        auto reader     = CreateHypergraphReader(FileFormat::HMETIS, config, rank, size);
+        return reader->Read(config, MPI_COMM_WORLD);
     }
     void Write(
         const Hypergraph& graph, const std::string& path, const OutputGraphConfig& settings = {},
@@ -115,8 +115,8 @@ TEST_F(HmetisIOTest, ReadsAllFourDistHgpWeightFormatsAndExtensions) {
         const auto       path = Put(Tiny(format), format % 2 ? "input.hmetis" : "input.hgr");
         InputGraphConfig config;
         config.filename = path;
-        auto reader     = CreateGraphReader(FileFormat::EXTENSION, config, 0, 1, GraphType::HYPERGRAPH);
-        CheckTiny(reader->ReadHypergraph(config, 0, 1), format);
+        auto reader     = CreateHypergraphReader(FileFormat::EXTENSION, config, 0, 1);
+        CheckTiny(reader->Read(config, 0, 1), format);
     }
 }
 
@@ -170,6 +170,70 @@ TEST_F(HmetisIOTest, DistributedEdgePinAndDegreeBalancingPreserveAllData) {
             EXPECT_EQ(totals[1], 4);
             EXPECT_EQ(totals[2], 12);
             EXPECT_TRUE(ValidateHypergraph(graph, false, MPI_COMM_WORLD));
+        }
+    }
+}
+
+TEST_F(HmetisIOTest, CollectiveByteRangesMatchIndependentReads) {
+    std::ostringstream input;
+    input << "% header comment\r\n7 9 10\r\n\r\n4\r\n";
+    for (int i = 0; i < 2048; ++i) {
+        input << "9\t";
+    }
+    input << "% long row crosses scanner boundaries\r\n  % between edges\r\n1 2\r\n\r\n7\r\n\r\n";
+    for (int v = 1; v <= 9; ++v) {
+        input << "\r\n  % weight\r\n" << -v;
+    }
+    const auto path = Put(input.str());
+
+    MPI_Comm comm;
+    MPI_Comm_split(MPI_COMM_WORLD, 0, size - rank, &comm);
+    int reversed_rank;
+    MPI_Comm_rank(comm, &reversed_rank);
+    for (const auto edges: {HypergraphEdgeDistribution::BALANCE_EDGES, HypergraphEdgeDistribution::BALANCE_PINS}) {
+        for (const auto vertices:
+             {HypergraphVertexDistribution::BALANCE_VERTICES, HypergraphVertexDistribution::BALANCE_DEGREES}) {
+            InputGraphConfig config;
+            config.filename                 = path;
+            config.hyperedge_distribution   = edges;
+            config.hypervertex_distribution = vertices;
+            auto reader = CreateHypergraphReader(FileFormat::HMETIS, config, reversed_rank, size);
+            const auto collective  = reader->Read(config, comm);
+            const auto independent = reader->Read(config, reversed_rank, size);
+            EXPECT_EQ(collective.vertex_range, independent.vertex_range);
+            EXPECT_EQ(collective.vertex_weights, independent.vertex_weights);
+            EXPECT_EQ(collective.hyperedge_offsets, independent.hyperedge_offsets);
+            EXPECT_EQ(collective.hyperedge_pins, independent.hyperedge_pins);
+        }
+    }
+    MPI_Comm_free(&comm);
+}
+
+TEST_F(HmetisIOTest, DegreeBalancingHandlesAHugeSparseVertexSpace) {
+    constexpr SInt n = 1ULL << 48;
+    const auto path = Put("3 " + std::to_string(n) + "\n257\n" + std::to_string(n) + "\n257\n");
+    InputGraphConfig config;
+    config.filename = path;
+    config.hypervertex_distribution = HypergraphVertexDistribution::BALANCE_DEGREES;
+    auto reader = CreateHypergraphReader(FileFormat::HMETIS, config, rank, size);
+    const auto independent = reader->Read(config, rank, size);
+    const auto collective  = reader->Read(config, MPI_COMM_WORLD);
+    const auto [first_pin, end_pin] = ComputeRange(3, size, rank);
+    const SInt cuts[] = {0, 257, 257, n};
+    const VertexRange expected{cuts[first_pin], rank + 1 == size ? n : cuts[end_pin]};
+    EXPECT_EQ(independent.vertex_range, expected);
+    EXPECT_EQ(collective.vertex_range, expected);
+}
+
+TEST_F(HmetisIOTest, CollectiveReadRejectsMalformedDataOnEveryRank) {
+    for (const auto* input: {"4 9\n1\n2\n3\n10\n", "2 3 10\n1\n3\n-1\n-2\n-3 extra\n"}) {
+        InputGraphConfig config;
+        config.filename = Put(input);
+        auto reader = CreateHypergraphReader(FileFormat::HMETIS, config, rank, size);
+        for (const auto edges:
+             {HypergraphEdgeDistribution::BALANCE_EDGES, HypergraphEdgeDistribution::BALANCE_PINS}) {
+            config.hyperedge_distribution = edges;
+            EXPECT_THROW(reader->Read(config, MPI_COMM_WORLD), IOError);
         }
     }
 }
@@ -426,6 +490,7 @@ TEST_F(HmetisIOTest, ZoltanFormatIsWriteOnlyAndRequiresNativeHyperedges) {
     GraphInfo info;
     EXPECT_THROW(factory->CreateWriter({}, graph, info, rank, size), IOError);
     EXPECT_THROW(factory->CreateReader({}, rank, size), IOError);
+    EXPECT_THROW(factory->CreateHypergraphReader({}, rank, size), IOError);
 }
 
 TEST_F(HmetisIOTest, ZoltanSharedOutputMatchesDocumentedLayoutForAllWeights) {

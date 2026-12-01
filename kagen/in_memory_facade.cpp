@@ -29,7 +29,8 @@ void GenerateInMemoryToDisk(PGeneratorConfig config, MPI_Comm comm) {
     MPI_Comm_size(comm, &size);
     MPI_Comm_rank(comm, &rank);
 
-    ValidateIOConfiguration(config, rank, size);
+    const auto io_comm = config.generator == GeneratorType::FILE ? std::optional{comm} : std::nullopt;
+    WithCollectiveIO(io_comm, [&] { ValidateIOConfiguration(config, rank, size); });
 
     const GraphRepresentation representation =
         config.is_hypergraph ? GraphRepresentation::CSR : GraphRepresentation::EDGE_LIST;
@@ -79,7 +80,10 @@ GeneratedInstance GenerateInMemory(
     auto             factory = CreateGeneratorFactory(config_template.generator);
     PGeneratorConfig config;
     try {
-        config = factory->NormalizeParameters(config_template, rank, size, output_info);
+        const auto io_comm = config_template.generator == GeneratorType::FILE ? std::optional{comm} : std::nullopt;
+        WithCollectiveIO(io_comm, [&] {
+            config = factory->NormalizeParameters(config_template, rank, size, output_info);
+        });
     } catch (const kagen::ConfigurationError& ex) {
         if (output_error) {
             std::cerr << "Error: " << ex.what() << "\n";
@@ -88,7 +92,7 @@ GeneratedInstance GenerateInMemory(
         MPI_Abort(comm, 1);
     }
 
-    auto generator = factory->Create(config, rank, size);
+    auto generator = factory->CreateCollectively(config, rank, size, comm);
     const bool is_hypergraph = generator->IsHypergraph();
     const auto kind = is_hypergraph ? InstanceKind::HYPERGRAPH : InstanceKind::GRAPH;
     if (expected_kind && *expected_kind != kind) {

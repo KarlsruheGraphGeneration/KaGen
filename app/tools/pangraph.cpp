@@ -281,11 +281,12 @@ int main(int argc, char* argv[]) {
 
     std::unique_ptr<GraphReader> reader;
     try {
-        reader = CreateGraphReader(in_config.format, in_config, 0, 1);
-        ValidateOutputFormats(out_config, reader->Type());
-        if (reader->Type() == GraphType::HYPERGRAPH) {
+        const auto type = ResolveInputType(in_config);
+        ValidateOutputFormats(out_config, type);
+        if (type == GraphType::HYPERGRAPH) {
             throw IOError("pangraph does not support hypergraph input");
         }
+        reader = CreateGraphReader(in_config.format, in_config, 0, 1);
     } catch (const IOError& error) {
         std::cerr << "Error: " << error.what() << '\n';
         return EXIT_FAILURE;

@@ -7,9 +7,7 @@ namespace kagen {
 PGeneratorConfig
 FileGraphFactory::NormalizeParameters(PGeneratorConfig config, PEID rank, PEID size, bool output) const {
     config               = GeneratorFactory::NormalizeParameters(std::move(config), rank, size, output);
-    const auto required  = config.is_hypergraph ? std::optional{GraphType::HYPERGRAPH} : std::nullopt;
-    auto       reader    = CreateGraphReader(config.input_graph.format, config.input_graph, rank, size, required);
-    config.is_hypergraph = reader->Type() == GraphType::HYPERGRAPH;
+    config.is_hypergraph = ProbeInput(config.input_graph, config.is_hypergraph, rank, size);
     if (config.is_hypergraph && config.skip_postprocessing) {
         throw ConfigurationError("hypergraph file input requires finalization; do not skip postprocessing");
     }
@@ -21,6 +19,14 @@ std::unique_ptr<Generator> FileGraphFactory::Create(const PGeneratorConfig& conf
         return std::make_unique<FileHypergraphGenerator>(config.input_graph, rank, size);
     }
     return std::make_unique<FileGraphGenerator>(config, rank, size);
+}
+
+std::unique_ptr<Generator> FileGraphFactory::CreateCollectively(
+    const PGeneratorConfig& config, PEID rank, PEID size, MPI_Comm comm) const {
+    if (config.is_hypergraph) {
+        return std::make_unique<FileHypergraphGenerator>(config.input_graph, rank, size, comm);
+    }
+    return Create(config, rank, size);
 }
 
 FileGraphGenerator::FileGraphGenerator(const PGeneratorConfig& config, const PEID rank, const PEID size)
@@ -37,8 +43,8 @@ void FileGraphGenerator::GenerateCSR() {
 }
 
 void FileGraphGenerator::GenerateImpl(const GraphRepresentation representation) {
-    auto reader = CreateGraphReader(config_.input_graph.format, config_.input_graph, rank_, size_, GraphType::GRAPH);
-    fragment_           = ReadGraphFragment(*reader, representation, config_.input_graph, rank_, size_);
+    auto reader = CreateGraphReader(config_.input_graph.format, config_.input_graph, rank_, size_);
+    fragment_   = ReadGraphFragment(*reader, representation, config_.input_graph, rank_, size_);
 
     if (config_.input_graph.drop_vertex_weights) {
         fragment_.graph.vertex_weights.clear();
@@ -84,12 +90,14 @@ void FileGraphGenerator::FinalizeCSR(MPI_Comm comm) {
 bool FileGraphGenerator::Output() const {
     return !config_.quiet && rank_ == 0;
 }
-FileHypergraphGenerator::FileHypergraphGenerator(const InputGraphConfig& config, PEID rank, PEID size)
-    : config_(config), rank_(rank), size_(size) {}
+FileHypergraphGenerator::FileHypergraphGenerator(
+    const InputGraphConfig& config, PEID rank, PEID size, std::optional<MPI_Comm> comm)
+    : config_(config), rank_(rank), size_(size), comm_(comm) {}
 
 void FileHypergraphGenerator::GenerateCSR() {
-    auto reader = CreateGraphReader(config_.format, config_, rank_, size_, GraphType::HYPERGRAPH);
-    hypergraph_ = reader->ReadHypergraph(config_, rank_, size_);
+    std::unique_ptr<HypergraphReader> reader;
+    WithCollectiveIO(comm_, [&] { reader = CreateHypergraphReader(config_.format, config_, rank_, size_); });
+    hypergraph_ = comm_ ? reader->Read(config_, *comm_) : reader->Read(config_, rank_, size_);
     if (config_.drop_vertex_weights) {
         hypergraph_.vertex_weights.clear();
     }

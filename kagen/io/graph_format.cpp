@@ -72,6 +72,10 @@ StandardGraphWriter::StandardGraphWriter(
     const OutputGraphConfig& config, Graph& graph, GraphInfo info, PEID rank, PEID size)
     : StandardWriter(config, info, rank, size), graph_(graph) {}
 
+StandardHypergraphWriter::StandardHypergraphWriter(
+    const OutputGraphConfig& config, const Hypergraph& hypergraph, GraphInfo info, PEID rank, PEID size)
+    : StandardWriter(config, info, rank, size), hypergraph_(hypergraph) {}
+
 bool StandardWriter::Write(const int pass, const std::string& filename) {
     const bool write_header_footer = [&] {
         if (config_.distributed) {
@@ -99,23 +103,33 @@ bool StandardWriter::Write(const int pass, const std::string& filename) {
 }
 
 void StandardWriter::WriteFooter(const std::string&) {}
-Hypergraph GraphReader::ReadHypergraph(const InputGraphConfig&, PEID, PEID) {
-    throw IOError("selected reader does not support hypergraphs");
+Hypergraph HypergraphReader::Read(const InputGraphConfig& config, MPI_Comm comm) {
+    PEID rank, size;
+    MPI_Comm_rank(comm, &rank);
+    MPI_Comm_size(comm, &size);
+    return Read(config, rank, size);
 }
 
-std::unique_ptr<GraphReader> FileFormatFactory::CreateReader(
-    const InputGraphConfig& config, PEID rank, PEID size, std::optional<GraphType> required_type) const {
-    if (required_type && !CanRead(*required_type)) {
-        throw IOError(
-            *required_type == GraphType::HYPERGRAPH ? "selected file format does not support reading hypergraphs"
-                                                    : "selected file format does not support reading graphs");
-    }
-    if (!CanRead(GraphType::GRAPH) && !CanRead(GraphType::HYPERGRAPH)) {
-        throw IOError("selected file format is not available for reading");
+std::unique_ptr<GraphReader>
+FileFormatFactory::CreateReader(const InputGraphConfig& config, PEID rank, PEID size) const {
+    if (!CanRead(GraphType::GRAPH)) {
+        throw IOError("selected file format does not support reading graphs");
     }
     auto reader = CreateReaderImpl(config, rank, size);
-    if (!reader || !CanRead(reader->Type()) || (required_type && reader->Type() != *required_type)) {
-        throw IOError("reader does not support the requested graph/hypergraph type");
+    if (!reader) {
+        throw IOError("selected file format has no graph reader");
+    }
+    return reader;
+}
+
+std::unique_ptr<HypergraphReader>
+FileFormatFactory::CreateHypergraphReader(const InputGraphConfig& config, PEID rank, PEID size) const {
+    if (!CanRead(GraphType::HYPERGRAPH)) {
+        throw IOError("selected file format does not support reading hypergraphs");
+    }
+    auto reader = CreateHypergraphReaderImpl(config, rank, size);
+    if (!reader) {
+        throw IOError("selected file format has no hypergraph reader");
     }
     return reader;
 }

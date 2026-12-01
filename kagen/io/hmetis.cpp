@@ -53,7 +53,8 @@ void HmetisWriter::Prepare(MPI_Comm comm) {
     }
 }
 
-std::unique_ptr<GraphReader> HmetisFactory::CreateReaderImpl(const InputGraphConfig& config, PEID, PEID) const {
+std::unique_ptr<HypergraphReader>
+HmetisFactory::CreateHypergraphReaderImpl(const InputGraphConfig& config, PEID, PEID) const {
     return std::make_unique<HmetisHypergraphReader>(config.filename);
 }
 
