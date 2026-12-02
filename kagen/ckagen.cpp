@@ -108,7 +108,7 @@ void kagen_use_csr_representation(kagen_obj* gen) {
 }
 
 kagen_graph* kagen_generate_from_option_string(kagen_obj* gen, const char* options) {
-    auto result = gen->gen_ptr->GenerateFromOptionString(options);
+    auto result = gen->gen_ptr->GenerateGraphFromOptionString(options);
 
     kagen_graph* result_wrapper = new kagen_graph;
     result_wrapper->result_ptr  = new kagen::Graph(std::move(result));

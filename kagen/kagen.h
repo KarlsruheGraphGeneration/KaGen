@@ -11,6 +11,7 @@
     #include <unordered_map>
     #include <unordered_set>
     #include <utility>
+    #include <variant>
     #include <vector>
 #endif
 
@@ -111,6 +112,7 @@ enum class FileFormat {
     FREIGHT_NETL_EP,
     WEIGHTED_BINARY_EDGE_LIST,
     NETD_ARE,
+    ZOLTAN,
 };
 
 std::unordered_map<std::string, FileFormat> GetOutputFormatMap();
@@ -196,6 +198,10 @@ enum class GraphDistribution {
 
 std::unordered_map<std::string, GraphDistribution> GetGraphDistributionMap();
 
+//! Hypergraph input distributes hyperedges and vertices independently.
+enum class HypergraphEdgeDistribution { BALANCE_EDGES, BALANCE_PINS };
+enum class HypergraphVertexDistribution { BALANCE_VERTICES, BALANCE_DEGREES };
+
 std::ostream& operator<<(std::ostream& out, GraphDistribution distribution);
 
 enum class EdgeWeightGeneratorType {
@@ -242,17 +248,6 @@ struct Graph {
     XadjArray   xadj;
     AdjncyArray adjncy;
 
-    // Hypergraphs only
-    HyperedgeOffsets      hyperedge_offsets;
-    HyperedgePins         hyperedge_pins;
-    HyperedgeRangeOffsets hyperedge_range_offsets;
-    HyperedgeRanges       hyperedge_ranges;
-
-    struct PinRange {
-        SInt begin; // inclusive
-        SInt end;   // exclusive
-    };
-
     VertexWeights vertex_weights;
     EdgeWeights   edge_weights;
     Coordinates   coordinates;
@@ -262,9 +257,6 @@ struct Graph {
     SInt NumberOfGlobalVertices() const;
 
     SInt NumberOfLocalEdges() const;
-
-    SInt NumberOfLocalEdges(
-        std::unique_ptr<struct PGeneratorConfig>& config) const; // To differentiate between CSR and hypergraphs
 
     SInt NumberOfGlobalEdges() const;
 
@@ -306,24 +298,6 @@ struct Graph {
             std::move(edge_weights), std::move(coordinates));
     }
 
-    bool IsHypergraph() const {
-        return !hyperedge_offsets.empty() || !hyperedge_pins.empty();
-    }
-
-    SInt NumberOfLocalHyperedges() const {
-        return hyperedge_offsets.empty() ? 0 : static_cast<SInt>(hyperedge_offsets.size() - 1);
-    }
-
-    SInt NumberOfLocalPins() const {
-        SInt num_pins = static_cast<SInt>(hyperedge_pins.size());
-
-        for (auto range: hyperedge_ranges) {
-            num_pins += range.end - range.begin;
-        }
-
-        return num_pins;
-    }
-
 private:
     template <
         typename To, typename From, std::enable_if_t<std::is_same<typename From::value_type, To>::value, bool> = true>
@@ -342,6 +316,39 @@ private:
     }
 };
 
+struct Hypergraph {
+    VertexRange    vertex_range{};
+    VertexWeights  vertex_weights;
+    Coordinates    coordinates;
+
+    HyperedgeOffsets      hyperedge_offsets{0};
+    HyperedgePins         hyperedge_pins;
+    HyperedgeRangeOffsets hyperedge_range_offsets;
+    HyperedgeRanges       hyperedge_ranges;
+    EdgeWeights           hyperedge_weights;
+
+    SInt NumberOfLocalVertices() const {
+        return vertex_range.second - vertex_range.first;
+    }
+
+    SInt NumberOfLocalHyperedges() const {
+        const auto num_offsets = std::max(hyperedge_offsets.size(), hyperedge_range_offsets.size());
+        return num_offsets == 0 ? 0 : static_cast<SInt>(num_offsets - 1);
+    }
+
+    SInt NumberOfLocalPins() const {
+        SInt num_pins = static_cast<SInt>(hyperedge_pins.size());
+
+        for (const auto& range: hyperedge_ranges) {
+            num_pins += range.end - range.begin;
+        }
+
+        return num_pins;
+    }
+};
+
+using GeneratedInstance = std::variant<Graph, Hypergraph>;
+
 class KaGen {
 public:
     KaGen(MPI_Comm comm);
@@ -357,6 +364,8 @@ public:
     /*!
      * Sets the seed for the random number generator (Default: 0).
      * Must be the same on all PEs.
+     * Reproducibility also depends on the generator configuration and MPI process count;
+     * the same seed does not guarantee the same global instance with a different process count.
      * @param seed Seed for random number generation.
      */
     void SetSeed(int seed);
@@ -460,6 +469,7 @@ public:
      * - ba
      * - kronecker
      * - rmat
+     * - h_gnm, h_gnp, hyper_rgg2d, hyper_hyperbolic, cigam (hypergraphs)
      *
      * Use the following keys to specify generator properties:
      * - n=<SInt>             -- number of nodes
@@ -482,12 +492,21 @@ public:
      * - coordinates          -- generate coordinates (only for geometric graph generators)
      *
      * Depending on the selected generator type, some options are mandatory, some are optional and some are ignored.
+     * Hypergraph options also include size bounds/distributions, comma-separated lists,
+     * expected budgets, radius controls and CIGAM model parameters.
+     * Hypergraphs store incidence in dedicated pin and range arrays.
+     * `validate` enables collective structural validation and model-specific duplicate checks.
      * The following example generates a RGG2D graph with 100 nodes and 200 edges: `rgg2d;n=100;m=200`.
      *
      * @type options Options string with key=value pairs.
      * @return The generated graph.
      */
-    Graph GenerateFromOptionString(const std::string& options);
+    GeneratedInstance GenerateFromOptionString(const std::string& options);
+
+    //! Generate an ordinary graph, or report a configuration error for hypergraph options.
+    Graph GenerateGraphFromOptionString(const std::string& options);
+    //! Generate a native hypergraph, or report a configuration error for graph options.
+    Hypergraph GenerateHypergraphFromOptionString(const std::string& options);
 
     Graph GenerateDirectedGNM(SInt n, SInt m, bool self_loops = false);
 
@@ -509,7 +528,7 @@ public:
 
     Graph GenerateRGG3D_MR(SInt m, LPFloat r, bool coordinates = false);
 
-    Graph GenerateHRGG2D(const SInt n, const LPFloat r, const bool coordinates);
+    Hypergraph GenerateHRGG2D(const SInt n, const LPFloat r, const bool coordinates);
 
     Graph GenerateRDG2D(SInt n, bool periodic, bool coordinates = false);
 
@@ -551,6 +570,18 @@ public:
     Graph GenerateRMAT(SInt n, SInt m, LPFloat a, LPFloat b, LPFloat c, bool directed = false, bool self_loops = false);
 
     Graph ReadFromFile(std::string const& filename, const FileFormat format, const GraphDistribution distribution);
+
+    /*!
+     * Read a hypergraph file collectively on this object's communicator.
+     *
+     * `distribution` selects root-only, explicit or balanced input; for balanced input, hyperedges and vertices are
+     * distributed independently according to `hyperedge_distribution` and `hypervertex_distribution`.
+     */
+    Hypergraph ReadHypergraphFromFile(
+        std::string const& filename, FileFormat format,
+        GraphDistribution            distribution             = GraphDistribution::BALANCE_VERTICES,
+        HypergraphEdgeDistribution   hyperedge_distribution   = HypergraphEdgeDistribution::BALANCE_EDGES,
+        HypergraphVertexDistribution hypervertex_distribution = HypergraphVertexDistribution::BALANCE_VERTICES);
 
 private:
     void SetDefaults();

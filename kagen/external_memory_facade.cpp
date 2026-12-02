@@ -115,17 +115,16 @@ Edgelist SwapinAggregatedEdgelist(std::ifstream& in) {
     return edges;
 }
 
-void SwapoutHypergraphChunk(std::ofstream& out, const Graph& graph) {
+void SwapoutHypergraphChunk(std::ofstream& out, const Hypergraph& graph) {
     HyperedgeOffsets      hyperedge_offsets       = graph.hyperedge_offsets;
     HyperedgeRangeOffsets hyperedge_range_offsets = graph.hyperedge_range_offsets;
 
-    if (hyperedge_offsets.empty()) {
-        hyperedge_offsets.push_back(0);
-    }
-
-    if (hyperedge_range_offsets.empty()) {
-        hyperedge_range_offsets.push_back(0);
-    }
+    const auto offset_count =
+        std::max<std::size_t>(1, std::max(hyperedge_offsets.size(), hyperedge_range_offsets.size()));
+    if (hyperedge_offsets.empty())
+        hyperedge_offsets.resize(offset_count, 0);
+    if (hyperedge_range_offsets.empty())
+        hyperedge_range_offsets.resize(offset_count, 0);
 
     const SInt vertex_range_begin = graph.vertex_range.first;
     const SInt vertex_range_end   = graph.vertex_range.second;
@@ -150,12 +149,16 @@ void SwapoutHypergraphChunk(std::ofstream& out, const Graph& graph) {
 
     out.write(reinterpret_cast<const char*>(&num_ranges), sizeof(SInt));
     out.write(reinterpret_cast<const char*>(graph.hyperedge_ranges.data()), sizeof(PinRange) * num_ranges);
+    const SInt num_vertex_weights = graph.vertex_weights.size();
+    const SInt num_edge_weights   = graph.hyperedge_weights.size();
+    out.write(reinterpret_cast<const char*>(&num_vertex_weights), sizeof(SInt));
+    out.write(reinterpret_cast<const char*>(graph.vertex_weights.data()), sizeof(SSInt) * num_vertex_weights);
+    out.write(reinterpret_cast<const char*>(&num_edge_weights), sizeof(SInt));
+    out.write(reinterpret_cast<const char*>(graph.hyperedge_weights.data()), sizeof(SSInt) * num_edge_weights);
 }
 
-Graph SwapinHypergraphChunk(std::ifstream& in) {
-    Graph graph;
-
-    graph.representation = GraphRepresentation::CSR;
+Hypergraph SwapinHypergraphChunk(std::ifstream& in) {
+    Hypergraph graph;
 
     in.read(reinterpret_cast<char*>(&graph.vertex_range.first), sizeof(SInt));
     in.read(reinterpret_cast<char*>(&graph.vertex_range.second), sizeof(SInt));
@@ -180,6 +183,15 @@ Graph SwapinHypergraphChunk(std::ifstream& in) {
     in.read(reinterpret_cast<char*>(&num_ranges), sizeof(SInt));
     graph.hyperedge_ranges.resize(num_ranges);
     in.read(reinterpret_cast<char*>(graph.hyperedge_ranges.data()), sizeof(PinRange) * num_ranges);
+    SInt num_vertex_weights = 0, num_edge_weights = 0;
+    in.read(reinterpret_cast<char*>(&num_vertex_weights), sizeof(SInt));
+    graph.vertex_weights.resize(num_vertex_weights);
+    in.read(reinterpret_cast<char*>(graph.vertex_weights.data()), sizeof(SSInt) * num_vertex_weights);
+    in.read(reinterpret_cast<char*>(&num_edge_weights), sizeof(SInt));
+    graph.hyperedge_weights.resize(num_edge_weights);
+    in.read(reinterpret_cast<char*>(graph.hyperedge_weights.data()), sizeof(SSInt) * num_edge_weights);
+    if (!in)
+        throw IOError("truncated hypergraph temporary buffer");
 
     if (graph.hyperedge_offsets.empty()) {
         graph.hyperedge_offsets.push_back(0);
@@ -469,20 +481,15 @@ GenerateChunks(PGeneratorConfig config, const std::vector<SInt>& vertex_distribu
                       << "... / " << config.external.num_chunks << ") ... " << std::flush;
         }
 
-        Graph graph = generator->Generate(GraphRepresentation::EDGE_LIST)->Take();
-
-        local_info.local_n += graph.NumberOfLocalVertices();
-        local_info.has_vertex_weights |= !graph.vertex_weights.empty();
+        auto instance = generator->Generate(GraphRepresentation::EDGE_LIST)->TakeInstance();
 
         if (config.is_hypergraph) {
+            const auto& graph = std::get<Hypergraph>(instance);
+            local_info.local_n += graph.NumberOfLocalVertices();
+            local_info.has_vertex_weights |= !graph.vertex_weights.empty();
             local_info.local_m += graph.NumberOfLocalHyperedges();
-
-            if (local_info.has_edge_weights) {
-                if (output_error) {
-                    std::cerr << "Error: hyperedge weights are not supported in external mode\n";
-                }
-                MPI_Abort(comm, 1);
-            }
+            local_info.local_pins += graph.NumberOfLocalPins();
+            local_info.has_edge_weights |= !graph.hyperedge_weights.empty();
 
             if (output_info) {
                 std::cout << "writing hypergraph to external buffer ... " << std::flush;
@@ -508,6 +515,9 @@ GenerateChunks(PGeneratorConfig config, const std::vector<SInt>& vertex_distribu
             continue;
         }
 
+        auto& graph = std::get<Graph>(instance);
+        local_info.local_n += graph.NumberOfLocalVertices();
+        local_info.has_vertex_weights |= !graph.vertex_weights.empty();
         local_info.local_m += graph.NumberOfLocalEdges();
 
         if (local_info.has_edge_weights) {
@@ -568,6 +578,11 @@ void GenerateExternalMemoryToDisk(PGeneratorConfig config, MPI_Comm comm) {
     PEID rank, size;
     MPI_Comm_rank(comm, &rank);
     MPI_Comm_size(comm, &size);
+
+    ValidateIOConfiguration(config, rank, size);
+    if (config.is_hypergraph && config.validate_simple_graph) {
+        throw ConfigurationError("hypergraph validation requires in-memory generation");
+    }
 
     const bool output_error = (rank == ROOT);
     const bool output_info  = (rank == ROOT && !config.quiet);
@@ -641,16 +656,12 @@ void GenerateExternalMemoryToDisk(PGeneratorConfig config, MPI_Comm comm) {
                               << "... / " << config.external.num_chunks << ") ... " << std::flush;
                 }
 
-                Graph graph = [&] {
+                auto instance = [&]() -> GeneratedInstance {
                     if (chunk >= config.external.num_chunks) {
-                        Graph empty_graph;
-
                         if (config.is_hypergraph) {
-                            empty_graph.hyperedge_offsets.push_back(0);
-                            empty_graph.hyperedge_range_offsets.push_back(0);
+                            return Hypergraph{};
                         }
-
-                        return empty_graph;
+                        return Graph{};
                     }
 
                     if (config.is_hypergraph) {
@@ -672,13 +683,18 @@ void GenerateExternalMemoryToDisk(PGeneratorConfig config, MPI_Comm comm) {
                 }();
 
                 GraphInfo pass_info = global_info;
-                pass_info.local_n   = graph.NumberOfLocalVertices();
-
-                if (config.is_hypergraph) {
-                    pass_info.local_m = graph.NumberOfLocalHyperedges();
-                } else {
-                    pass_info.local_m = graph.NumberOfLocalEdges();
-                }
+                std::visit(
+                    [&](const auto& result) {
+                        pass_info.local_n = result.NumberOfLocalVertices();
+                        using Result = std::decay_t<decltype(result)>;
+                        if constexpr (std::is_same_v<Result, Hypergraph>) {
+                            pass_info.local_m = result.NumberOfLocalHyperedges();
+                            pass_info.local_pins = result.NumberOfLocalPins();
+                        } else {
+                            pass_info.local_m = result.NumberOfLocalEdges();
+                        }
+                    },
+                    instance);
 
                 MPI_Exscan(&pass_info.local_n, &pass_info.offset_n, 1, KAGEN_MPI_SINT, MPI_SUM, comm);
                 MPI_Exscan(&pass_info.local_m, &pass_info.offset_m, 1, KAGEN_MPI_SINT, MPI_SUM, comm);
@@ -706,10 +722,12 @@ void GenerateExternalMemoryToDisk(PGeneratorConfig config, MPI_Comm comm) {
                         continue;
                     }
 
-                    continue_with_next_pass =
-                        chunk < config.external.num_chunks
-                        && factory->CreateWriter(out_config, graph, pass_info, chunk, config.external.num_chunks)
-                               ->Write(pass, out_config.filename);
+                    continue_with_next_pass = false;
+                    if (chunk < config.external.num_chunks) {
+                        auto writer = factory->CreateWriterForInstance(
+                            out_config, instance, pass_info, chunk, config.external.num_chunks);
+                        continue_with_next_pass = writer && writer->Write(pass, out_config.filename);
+                    }
                 }
 
                 if (output_info) {

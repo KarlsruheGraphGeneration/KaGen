@@ -16,7 +16,7 @@ using namespace kagen;
 
 namespace {
 
-Graph GenerateHGNP(PGeneratorConfig config) {
+Hypergraph GenerateHGNP(PGeneratorConfig config) {
     HyperGNPFactory factory;
 
     PEID rank;
@@ -33,7 +33,7 @@ Graph GenerateHGNP(PGeneratorConfig config) {
 
     generator->Finalize(MPI_COMM_WORLD);
 
-    return generator->Take();
+    return std::get<Hypergraph>(generator->TakeInstance());
 }
 
 bool IsRoot() {
@@ -184,7 +184,7 @@ TEST(HGNPTest, ZeroProbabilityProducesNoHyperedges) {
 
     config.p = 0.0;
 
-    const Graph local_graph = GenerateHGNP(config);
+    const Hypergraph local_graph = GenerateHGNP(config);
 
     const auto global_hypergraph = kagen::testing::GatherHypergraph(local_graph);
 
@@ -208,7 +208,7 @@ TEST(HGNPTest, GlobalProbabilityProducesExpectedSparseCounts) {
     //
     config.p = 0.002;
 
-    const Graph local_graph = GenerateHGNP(config);
+    const Hypergraph local_graph = GenerateHGNP(config);
 
     const auto global_hypergraph = kagen::testing::GatherHypergraph(local_graph);
 
@@ -251,7 +251,7 @@ TEST(HGNPTest, ExplicitProbabilitiesApplyToCorrespondingSizes) {
         0.0002L,
     };
 
-    const Graph local_graph = GenerateHGNP(config);
+    const Hypergraph local_graph = GenerateHGNP(config);
 
     const auto global_hypergraph = kagen::testing::GatherHypergraph(local_graph);
 
@@ -268,6 +268,47 @@ TEST(HGNPTest, ExplicitProbabilitiesApplyToCorrespondingSizes) {
 
         ExpectBinomialCountNear(CountOfSize(counts, size), BinomialCoefficient(config.n, size), probability);
     }
+}
+
+TEST(HGNPTest, ExplicitSizesUseProbabilitiesInListedOrder) {
+    auto config               = BaseConfig();
+    config.n                  = 6;
+    config.cigam_sizes        = {2, 4};
+    config.size_probabilities = {1.0L, 0.0L};
+
+    const auto global_hypergraph = kagen::testing::GatherHypergraph(GenerateHGNP(config));
+    if (!IsRoot()) {
+        return;
+    }
+
+    const auto counts = CountHyperedgesBySize(global_hypergraph);
+    EXPECT_EQ(CountOfSize(counts, 2), BinomialCoefficient(6, 2));
+    EXPECT_EQ(CountOfSize(counts, 4), SInt{0});
+}
+
+TEST(HGNPTest, RejectsUnsortedExplicitSizes) {
+    auto config               = BaseConfig();
+    config.cigam_sizes        = {5, 3};
+    config.size_probabilities = {0.1L, 0.2L};
+    EXPECT_THROW(GenerateHGNP(config), ConfigurationError);
+}
+
+TEST(HGNPTest, RejectsDuplicateExplicitSizes) {
+    auto config               = BaseConfig();
+    config.cigam_sizes        = {3, 3};
+    config.size_probabilities = {0.1L, 0.2L};
+    EXPECT_THROW(GenerateHGNP(config), ConfigurationError);
+}
+
+TEST(HGNPTest, RejectsExplicitSizesWithMismatchedListsOrBudgets) {
+    auto config               = BaseConfig();
+    config.cigam_sizes        = {3, 5};
+    config.size_probabilities = {0.1L};
+    EXPECT_THROW(GenerateHGNP(config), ConfigurationError);
+
+    config.size_probabilities = {};
+    config.edge_budget        = 10.0;
+    EXPECT_THROW(GenerateHGNP(config), ConfigurationError);
 }
 
 //
@@ -290,7 +331,7 @@ TEST(HGNPTest, ExplicitExpectedCountsProduceExpectedSparseCounts) {
         60.0L,
     };
 
-    const Graph local_graph = GenerateHGNP(config);
+    const Hypergraph local_graph = GenerateHGNP(config);
 
     const auto global_hypergraph = kagen::testing::GatherHypergraph(local_graph);
 
@@ -331,7 +372,7 @@ TEST(HGNPTest, SparseEdgeBudgetProducesExpectedTotalCount) {
     config.edge_budget = 200.0;
     config.size_decay  = 0.5;
 
-    const Graph local_graph = GenerateHGNP(config);
+    const Hypergraph local_graph = GenerateHGNP(config);
 
     const auto global_hypergraph = kagen::testing::GatherHypergraph(local_graph);
 
@@ -378,7 +419,7 @@ TEST(HGNPTest, EdgeAndPinBudgetMatchesRequestedExpectations) {
     config.edge_budget          = 500.0;
     config.size_dist_pin_budget = 2000;
 
-    const Graph local_graph = GenerateHGNP(config);
+    const Hypergraph local_graph = GenerateHGNP(config);
 
     const auto global_hypergraph = kagen::testing::GatherHypergraph(local_graph);
 
@@ -420,7 +461,7 @@ TEST(HGNPTest, HyperedgesContainNoDuplicatePins) {
 
     config.p = 0.0002;
 
-    const Graph local_graph = GenerateHGNP(config);
+    const Hypergraph local_graph = GenerateHGNP(config);
 
     const auto global_hypergraph = kagen::testing::GatherHypergraph(local_graph);
 
@@ -447,7 +488,7 @@ TEST(HGNPTest, HyperedgesAreUniqueWhenDuplicatesAreDisabled) {
 
     config.allow_duplicates = false;
 
-    const Graph local_graph = GenerateHGNP(config);
+    const Hypergraph local_graph = GenerateHGNP(config);
 
     auto global_hypergraph = kagen::testing::GatherHypergraph(local_graph);
 
@@ -476,11 +517,11 @@ TEST(HGNPTest, SameSeedProducesSameHypergraph) {
 
     config.seed = 42;
 
-    const Graph first_local = GenerateHGNP(config);
+    const Hypergraph first_local = GenerateHGNP(config);
 
     const auto first_global = kagen::testing::GatherHypergraph(first_local);
 
-    const Graph second_local = GenerateHGNP(config);
+    const Hypergraph second_local = GenerateHGNP(config);
 
     const auto second_global = kagen::testing::GatherHypergraph(second_local);
 
@@ -507,11 +548,11 @@ TEST(HGNPTest, DifferentSeedsUsuallyProduceDifferentHypergraphs) {
     first_config.seed  = 1;
     second_config.seed = 42;
 
-    const Graph first_local = GenerateHGNP(first_config);
+    const Hypergraph first_local = GenerateHGNP(first_config);
 
     const auto first_global = kagen::testing::GatherHypergraph(first_local);
 
-    const Graph second_local = GenerateHGNP(second_config);
+    const Hypergraph second_local = GenerateHGNP(second_config);
 
     const auto second_global = kagen::testing::GatherHypergraph(second_local);
 
@@ -548,7 +589,7 @@ TEST(HGNPTest, ApproximateModeRespectsModelInvariants) {
     config.approx           = true;
     config.allow_duplicates = false;
 
-    const Graph local_graph = GenerateHGNP(config);
+    const Hypergraph local_graph = GenerateHGNP(config);
 
     auto global_hypergraph = kagen::testing::GatherHypergraph(local_graph);
 

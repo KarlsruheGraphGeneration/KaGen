@@ -445,7 +445,7 @@ std::optional<SInt> TryBinomialSInt(SInt n, SInt k) {
 template <typename BigInt>
 ExactFixedCountHyperedgeGenerator<BigInt>::ExactFixedCountHyperedgeGenerator(
     const PGeneratorConfig& config, const SInt partition_id, const SInt num_partitions, RNGWrapper<>& rng,
-    Mersenne& mersenne, Graph& graph, HypergraphMemoryStats& memory_stats, FloydScratchSet& floyd_scratch,
+    Mersenne& mersenne, Hypergraph& graph, HypergraphMemoryStats& memory_stats, FloydScratchSet& floyd_scratch,
     ErdosHypergraphDebugLogger* debug_logger, SInt* next_debug_hyperedge_id
 #ifdef KAGEN_ENABLE_HYPER_INSTRUMENTATION
     ,

@@ -39,12 +39,12 @@ bool EdgelistWriter::WriteBody(const std::string& filename) {
     return false;
 }
 
-std::unique_ptr<GraphWriter> EdgelistFactory::CreateWriter(
+std::unique_ptr<GraphWriter> EdgelistFactory::CreateWriterImpl(
     const OutputGraphConfig& config, Graph& graph, const GraphInfo info, const PEID rank, const PEID size) const {
     return std::make_unique<EdgelistWriter>(true, true, config, graph, info, rank, size);
 }
 
-std::unique_ptr<GraphWriter> UndirectedEdgelistFactory::CreateWriter(
+std::unique_ptr<GraphWriter> UndirectedEdgelistFactory::CreateWriterImpl(
     const OutputGraphConfig& config, Graph& graph, const GraphInfo info, const PEID rank, const PEID size) const {
     return std::make_unique<EdgelistWriter>(true, false, config, graph, info, rank, size);
 }
@@ -90,12 +90,12 @@ bool BinaryEdgelistWriter::WriteBody(const std::string& filename) {
     return false;
 }
 
-std::unique_ptr<GraphWriter> BinaryEdgelistFactory::CreateWriter(
+std::unique_ptr<GraphWriter> BinaryEdgelistFactory::CreateWriterImpl(
     const OutputGraphConfig& config, Graph& graph, const GraphInfo info, const PEID rank, const PEID size) const {
     return std::make_unique<BinaryEdgelistWriter>(true, true, config.width, config, graph, info, rank, size);
 }
 
-std::unique_ptr<GraphWriter> UndirectedBinaryEdgelistFactory::CreateWriter(
+std::unique_ptr<GraphWriter> UndirectedBinaryEdgelistFactory::CreateWriterImpl(
     const OutputGraphConfig& config, Graph& graph, const GraphInfo info, const PEID rank, const PEID size) const {
     return std::make_unique<BinaryEdgelistWriter>(true, false, config.width, config, graph, info, rank, size);
 }
@@ -104,7 +104,7 @@ std::unique_ptr<GraphWriter> UndirectedBinaryEdgelistFactory::CreateWriter(
 // Xtrapulp
 //
 
-std::unique_ptr<GraphWriter> XtrapulpFactory::CreateWriter(
+std::unique_ptr<GraphWriter> XtrapulpFactory::CreateWriterImpl(
     const OutputGraphConfig& config, Graph& graph, const GraphInfo info, const PEID rank, const PEID size) const {
     return std::make_unique<BinaryEdgelistWriter>(false, false, config.width, config, graph, info, rank, size);
 }
@@ -162,11 +162,11 @@ int PlainEdgelistReader::Deficits() const {
            | ReaderDeficits::UNKNOWN_NUM_VERTICES | ReaderDeficits::UNKNOWN_NUM_EDGES;
 }
 
-std::unique_ptr<GraphReader> PlainEdgelistFactory::CreateReader(const InputGraphConfig& config, PEID, PEID) const {
+std::unique_ptr<GraphReader> PlainEdgelistFactory::CreateReaderImpl(const InputGraphConfig& config, PEID, PEID) const {
     return std::make_unique<PlainEdgelistReader>(config.filename);
 }
 
-std::unique_ptr<GraphWriter> PlainEdgelistFactory::CreateWriter(
+std::unique_ptr<GraphWriter> PlainEdgelistFactory::CreateWriterImpl(
     const OutputGraphConfig& config, Graph& graph, const GraphInfo info, const PEID rank, const PEID size) const {
     return std::make_unique<PlainEdgelistWriter>(config, graph, info, rank, size);
 }
@@ -260,11 +260,11 @@ int WeightedBinaryEdgelistReader::Deficits() const {
 }
 
 std::unique_ptr<GraphReader>
-WeightedBinaryEdgelistFactory::CreateReader(const InputGraphConfig& config, PEID, PEID) const {
+WeightedBinaryEdgelistFactory::CreateReaderImpl(const InputGraphConfig& config, PEID, PEID) const {
     return std::make_unique<WeightedBinaryEdgelistReader>(config.filename, config.vtx_width, config.adjwgt_width);
 }
 
-std::unique_ptr<GraphWriter> WeightedBinaryEdgelistFactory::CreateWriter(
+std::unique_ptr<GraphWriter> WeightedBinaryEdgelistFactory::CreateWriterImpl(
     const OutputGraphConfig& config, Graph& graph, const GraphInfo info, const PEID rank, const PEID size) const {
     return std::make_unique<WeightedBinaryEdgelistWriter>(config, graph, info, rank, size);
 }

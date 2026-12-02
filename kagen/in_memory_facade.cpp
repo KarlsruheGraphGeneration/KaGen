@@ -29,10 +29,13 @@ void GenerateInMemoryToDisk(PGeneratorConfig config, MPI_Comm comm) {
     MPI_Comm_size(comm, &size);
     MPI_Comm_rank(comm, &rank);
 
+    const auto io_comm = config.generator == GeneratorType::FILE ? std::optional{comm} : std::nullopt;
+    WithCollectiveIO(io_comm, [&] { ValidateIOConfiguration(config, rank, size); });
+
     const GraphRepresentation representation =
         config.is_hypergraph ? GraphRepresentation::CSR : GraphRepresentation::EDGE_LIST;
 
-    auto graph = GenerateInMemory(config, representation, comm);
+    auto instance = GenerateInMemory(config, representation, comm);
 
     const auto t_start_io = MPI_Wtime();
 
@@ -45,12 +48,10 @@ void GenerateInMemoryToDisk(PGeneratorConfig config, MPI_Comm comm) {
                                            : base_filename;
         config.output_graph.filename = filename;
 
-        GraphInfo info(graph, comm);
-        auto      writer = factory->CreateWriter(config.output_graph, graph, info, rank, size);
+        const auto info = std::visit([&](const auto& result) { return GraphInfo(result, comm); }, instance);
+        auto writer = factory->CreateWriterForInstance(config.output_graph, instance, info, rank, size);
         if (writer != nullptr) {
             WriteGraph(*writer.get(), config.output_graph, rank == ROOT && !config.quiet, comm);
-        } else if (!config.quiet && rank == ROOT) {
-            std::cout << "Warning: invalid file format " << format << " for writing; skipping\n";
         }
     }
 
@@ -62,7 +63,9 @@ void GenerateInMemoryToDisk(PGeneratorConfig config, MPI_Comm comm) {
     }
 }
 
-Graph GenerateInMemory(const PGeneratorConfig& config_template, GraphRepresentation representation, MPI_Comm comm) {
+GeneratedInstance GenerateInMemory(
+    const PGeneratorConfig& config_template, GraphRepresentation representation, MPI_Comm comm,
+    const std::optional<InstanceKind> expected_kind) {
     PEID rank, size;
     MPI_Comm_rank(comm, &rank);
     MPI_Comm_size(comm, &size);
@@ -77,7 +80,10 @@ Graph GenerateInMemory(const PGeneratorConfig& config_template, GraphRepresentat
     auto             factory = CreateGeneratorFactory(config_template.generator);
     PGeneratorConfig config;
     try {
-        config = factory->NormalizeParameters(config_template, rank, size, output_info);
+        const auto io_comm = config_template.generator == GeneratorType::FILE ? std::optional{comm} : std::nullopt;
+        WithCollectiveIO(io_comm, [&] {
+            config = factory->NormalizeParameters(config_template, rank, size, output_info);
+        });
     } catch (const kagen::ConfigurationError& ex) {
         if (output_error) {
             std::cerr << "Error: " << ex.what() << "\n";
@@ -86,7 +92,20 @@ Graph GenerateInMemory(const PGeneratorConfig& config_template, GraphRepresentat
         MPI_Abort(comm, 1);
     }
 
-    const bool is_hypergraph = config.is_hypergraph;
+    auto generator = factory->CreateCollectively(config, rank, size, comm);
+    const bool is_hypergraph = generator->IsHypergraph();
+    const auto kind = is_hypergraph ? InstanceKind::HYPERGRAPH : InstanceKind::GRAPH;
+    if (expected_kind && *expected_kind != kind) {
+        throw ConfigurationError(
+            is_hypergraph ? "options request a hypergraph; expected a graph"
+                          : "options request a graph; expected a hypergraph");
+    }
+    if (is_hypergraph) {
+        if (config.permute) {
+            throw ConfigurationError("Vertex permutation is not implemented for hypergraphs yet");
+        }
+        representation = GraphRepresentation::CSR;
+    }
 
     if (output_info) {
         std::cout << "Generating graph ... " << std::flush;
@@ -94,7 +113,6 @@ Graph GenerateInMemory(const PGeneratorConfig& config_template, GraphRepresentat
 
     const auto t_start_graphgen = MPI_Wtime();
 
-    auto generator = factory->Create(config, rank, size);
     generator->Generate(representation);
     MPI_Barrier(comm);
 
@@ -141,13 +159,11 @@ Graph GenerateInMemory(const PGeneratorConfig& config_template, GraphRepresentat
                       << ")" << std::endl;
         }
     }
-    if (config.is_hypergraph && config.permute) {
-        throw ConfigurationError("Vertex permutation is not implemented for hypergraphs yet");
-    } else if (config.permute) {
+    if (config.permute) {
         generator->PermuteVertices(config, comm);
     }
 
-    auto graph            = generator->Take();
+    auto instance         = generator->TakeInstance();
     long max_peak_rss_kib = 0;
     long sum_peak_rss_kib = 0;
 
@@ -156,16 +172,20 @@ Graph GenerateInMemory(const PGeneratorConfig& config_template, GraphRepresentat
     MPI_Reduce(&local_peak_rss_kib, &sum_peak_rss_kib, 1, MPI_LONG, MPI_SUM, ROOT, comm);
 
     // Validation
-    if (config.validate_simple_graph && !is_hypergraph) {
+    if (config.validate_simple_graph) {
         if (output_info) {
-            std::cout << "Validating graph ... " << std::flush;
+            std::cout << "Validating " << (is_hypergraph ? "hypergraph" : "graph") << " ... " << std::flush;
         }
 
-        bool success = ValidateGraph(graph, config.self_loops, config.directed, false, comm);
-        MPI_Allreduce(MPI_IN_PLACE, &success, 1, MPI_C_BOOL, MPI_LOR, comm);
+        // Distinct geometric centers may legitimately induce identical pin sets.
+        const bool allow_multi_edges = config.allow_duplicates || config.generator == GeneratorType::HRGG_2D
+                                       || config.generator == GeneratorType::H_RHG;
+        bool success = is_hypergraph ? ValidateHypergraph(std::get<Hypergraph>(instance), allow_multi_edges, comm)
+                                     : ValidateGraph(std::get<Graph>(instance), config.self_loops, config.directed, false, comm);
+        MPI_Allreduce(MPI_IN_PLACE, &success, 1, MPI_C_BOOL, MPI_LAND, comm);
         if (!success) {
             if (output_error) {
-                std::cerr << "Error: graph validation failed\n";
+                std::cerr << "Error: " << (is_hypergraph ? "hypergraph" : "graph") << " validation failed\n";
             }
             MPI_Abort(comm, 1);
         } else if (output_info) {
@@ -185,13 +205,15 @@ Graph GenerateInMemory(const PGeneratorConfig& config_template, GraphRepresentat
         }
 
         if (is_hypergraph) {
+            const auto& hypergraph = std::get<Hypergraph>(instance);
             if (config.statistics_level >= StatisticsLevel::BASIC) {
-                PrintBasicHypergraphStatistics(graph, rank == ROOT, comm);
+                PrintBasicHypergraphStatistics(hypergraph, rank == ROOT, comm);
             }
             if (config.statistics_level >= StatisticsLevel::ADVANCED) {
-                PrintAdvancedHypergraphStatistics(graph, rank == ROOT, comm);
+                PrintAdvancedHypergraphStatistics(hypergraph, rank == ROOT, comm);
             }
         } else if (representation == GraphRepresentation::EDGE_LIST) {
+            auto& graph = std::get<Graph>(instance);
             if (config.statistics_level >= StatisticsLevel::BASIC) {
                 PrintBasicStatistics(graph.edges, graph.vertex_range, rank == ROOT, comm);
             }
@@ -199,12 +221,12 @@ Graph GenerateInMemory(const PGeneratorConfig& config_template, GraphRepresentat
                 PrintAdvancedStatistics(graph.edges, graph.vertex_range, rank == ROOT, comm);
             }
         } else { // CSR
+            auto& graph = std::get<Graph>(instance);
             if (config.statistics_level >= StatisticsLevel::BASIC) {
                 PrintBasicStatistics(graph.xadj, graph.adjncy, graph.vertex_range, rank == ROOT, comm);
             }
             if (config.statistics_level >= StatisticsLevel::ADVANCED) {
-                std::cout << "Advanced statistics are not available when generating the graph in CSR representation"
-                          << '\n';
+                PrintAdvancedStatistics(graph.xadj, graph.adjncy, graph.vertex_range, rank == ROOT, comm);
             }
         }
         if (output_info && config.statistics_level != StatisticsLevel::NONE) {
@@ -212,6 +234,6 @@ Graph GenerateInMemory(const PGeneratorConfig& config_template, GraphRepresentat
         }
     }
 
-    return graph;
+    return instance;
 }
 } // namespace kagen

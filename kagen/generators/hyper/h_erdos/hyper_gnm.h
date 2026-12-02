@@ -33,7 +33,7 @@ struct HGNMSizePlan {
 };
 
 template <typename BigInt>
-class HyperGNM : public virtual Generator, private CSROnlyGenerator {
+class HyperGNM : public HypergraphGenerator {
 public:
     HyperGNM(const PGeneratorConfig& config, PEID rank, PEID size);
 

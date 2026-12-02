@@ -1099,10 +1099,10 @@ void HyperbolicGeometryPolicy<Double>::PrintExactCacheStats() const {
               << " cell_block_cache_budget=" << cell_block_cache_budget_ << '\n';
 
     std::cerr << "[HyperRHG capacity]"
-              << " edge_offsets=" << gen_.graph_.hyperedge_offsets.capacity()
-              << " pins=" << gen_.graph_.hyperedge_pins.capacity()
-              << " pin_ranges=" << gen_.graph_.hyperedge_ranges.capacity()
-              << " range_offsets=" << gen_.graph_.hyperedge_range_offsets.capacity() << '\n';
+              << " edge_offsets=" << gen_.hypergraph_.hyperedge_offsets.capacity()
+              << " pins=" << gen_.hypergraph_.hyperedge_pins.capacity()
+              << " pin_ranges=" << gen_.hypergraph_.hyperedge_ranges.capacity()
+              << " range_offsets=" << gen_.hypergraph_.hyperedge_range_offsets.capacity() << '\n';
 
     std::cerr << "[HyperRHG maps]"
               << " cells_size=" << gen_.cells_.size() << " cells_buckets=" << gen_.cells_.bucket_count()

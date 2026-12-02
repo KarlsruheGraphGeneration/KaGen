@@ -271,11 +271,11 @@ SInt MetisReader::FindNodeByEdge(const SInt edge) {
     return current_node;
 }
 
-std::unique_ptr<GraphReader> MetisFactory::CreateReader(const InputGraphConfig& config, PEID, PEID) const {
+std::unique_ptr<GraphReader> MetisFactory::CreateReaderImpl(const InputGraphConfig& config, PEID, PEID) const {
     return std::make_unique<MetisReader>(config.filename);
 }
 
-std::unique_ptr<GraphWriter> MetisFactory::CreateWriter(
+std::unique_ptr<GraphWriter> MetisFactory::CreateWriterImpl(
     const OutputGraphConfig& config, Graph& graph, const GraphInfo info, const PEID rank, const PEID size) const {
     return std::make_unique<MetisWriter>(config, graph, info, rank, size);
 }

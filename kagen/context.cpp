@@ -5,12 +5,27 @@
 
 #include <mpi.h>
 
+#include <algorithm>
+#include <cmath>
+#include <functional>
 #include <iomanip>
 #include <ios>
 #include <sstream>
 #include <unordered_set>
 
 namespace kagen {
+std::unordered_map<std::string, HypergraphEdgeDistribution> GetHypergraphEdgeDistributionMap() {
+    return {
+        {"balance-edges", HypergraphEdgeDistribution::BALANCE_EDGES},
+        {"balance-pins", HypergraphEdgeDistribution::BALANCE_PINS}};
+}
+
+std::unordered_map<std::string, HypergraphVertexDistribution> GetHypergraphVertexDistributionMap() {
+    return {
+        {"balance-vertices", HypergraphVertexDistribution::BALANCE_VERTICES},
+        {"balance-degrees", HypergraphVertexDistribution::BALANCE_DEGREES}};
+}
+
 std::unordered_map<std::string, OutputHeader> GetOutputHeaderMap() {
     return {
         {"always", OutputHeader::ALWAYS},
@@ -488,26 +503,232 @@ PGeneratorConfig CreateConfigFromString(const std::string& options_str, PGenerat
     };
 
     config.generator     = type;
-    config.is_hypergraph = config.generator == GeneratorType::HRGG_2D;
-    config.n             = get_power_of_two_or_default("N", "n");
-    config.m             = get_power_of_two_or_default("M", "m");
-    config.k             = get_sint_or_default("k");
-    config.seed          = get_sint_or_default("seed", config.seed);
-    config.p             = get_hpfloat_or_default("prob", get_hpfloat_or_default("p"));
-    config.r             = get_hpfloat_or_default("radius", get_hpfloat_or_default("r"));
-    config.plexp         = get_hpfloat_or_default("gamma", get_hpfloat_or_default("g"));
-    config.periodic      = get_bool_or_default("periodic");
-    config.avg_degree    = get_hpfloat_or_default("avg_degree", get_hpfloat_or_default("d"));
-    config.min_degree    = get_sint_or_default("min_degree", get_sint_or_default("d"));
-    config.grid_x        = get_sint_or_default("grid_x", get_sint_or_default("x"));
-    config.grid_y        = get_sint_or_default("grid_y", get_sint_or_default("y"));
-    config.grid_z        = get_sint_or_default("grid_z", get_sint_or_default("z"));
-    config.rmat_a        = get_hpfloat_or_default("rmat_a", get_hpfloat_or_default("a", Graph500RMATDefaults::a));
-    config.rmat_b        = get_hpfloat_or_default("rmat_b", get_hpfloat_or_default("b", Graph500RMATDefaults::b));
-    config.rmat_c        = get_hpfloat_or_default("rmat_c", get_hpfloat_or_default("c", Graph500RMATDefaults::c));
-    config.coordinates   = get_bool_or_default("coordinates");
-    config.permute       = get_bool_or_default("permute");
-    config.directed      = get_bool_or_default("directed");
+    config.is_hypergraph = type == GeneratorType::HRGG_2D || type == GeneratorType::H_RHG
+                           || type == GeneratorType::H_GNM || type == GeneratorType::H_GNP
+                           || type == GeneratorType::CIGAM;
+    config.n           = get_power_of_two_or_default("N", "n");
+    config.m           = get_power_of_two_or_default("M", "m");
+    config.k           = get_sint_or_default("k");
+    config.seed        = get_sint_or_default("seed", config.seed);
+    config.p           = get_hpfloat_or_default("prob", get_hpfloat_or_default("p"));
+    config.r           = get_hpfloat_or_default("radius", get_hpfloat_or_default("r"));
+    // Graph generators keep their previous default of 0; hypergraph generators default to the base config.
+    config.plexp       = get_hpfloat_or_default(
+        "gamma", get_hpfloat_or_default("g", config.is_hypergraph ? config.plexp : 0.0));
+    config.periodic    = get_bool_or_default("periodic");
+    config.avg_degree  = get_hpfloat_or_default("avg_degree", get_hpfloat_or_default("d"));
+    config.min_degree  = get_sint_or_default("min_degree", get_sint_or_default("d"));
+    config.grid_x      = get_sint_or_default("grid_x", get_sint_or_default("x"));
+    config.grid_y      = get_sint_or_default("grid_y", get_sint_or_default("y"));
+    config.grid_z      = get_sint_or_default("grid_z", get_sint_or_default("z"));
+    config.rmat_a      = get_hpfloat_or_default("rmat_a", get_hpfloat_or_default("a", Graph500RMATDefaults::a));
+    config.rmat_b      = get_hpfloat_or_default("rmat_b", get_hpfloat_or_default("b", Graph500RMATDefaults::b));
+    config.rmat_c      = type == GeneratorType::CIGAM
+                             ? get_hpfloat_or_default("rmat_c", config.rmat_c)
+                             : get_hpfloat_or_default("rmat_c", get_hpfloat_or_default("c", Graph500RMATDefaults::c));
+    config.coordinates = get_bool_or_default("coordinates");
+    config.permute     = get_bool_or_default("permute");
+    config.directed    = get_bool_or_default("directed");
+
+    if (config.is_hypergraph) {
+        // Accept CLI spellings (hyphens are normalized above) and config-field aliases.
+        // Unlike the legacy scalar parsers, consume each value completely.
+        auto option_key = [&](std::initializer_list<const char*> names) {
+            std::string result;
+            for (const auto* name: names) {
+                if (options.count(name)) {
+                    if (!result.empty()) {
+                        throw std::invalid_argument("conflicting options: " + result + " and " + name);
+                    }
+                    result = name;
+                }
+            }
+            return result;
+        };
+        auto parse_unsigned = [](const std::string& value) -> SInt {
+            const auto first = value.find_first_not_of(" \t\r\n");
+            if (first == std::string::npos || value[first] == '-') {
+                throw std::invalid_argument("expected an unsigned integer: " + value);
+            }
+            std::size_t end;
+            const auto  result = std::stoull(value, &end);
+            if (value.find_first_not_of(" \t\r\n", end) != std::string::npos) {
+                throw std::invalid_argument("invalid unsigned integer: " + value);
+            }
+            return result;
+        };
+        auto parse_float = [](const std::string& value) -> long double {
+            std::size_t end;
+            const auto  result = std::stold(value, &end);
+            if (!std::isfinite(result) || value.find_first_not_of(" \t\r\n", end) != std::string::npos) {
+                throw std::invalid_argument("expected a finite number: " + value);
+            }
+            return result;
+        };
+        auto parse_bool = [](const std::string& value) {
+            if (value == "true" || value == "yes" || value == "1")
+                return true;
+            if (value == "false" || value == "no" || value == "0")
+                return false;
+            throw std::invalid_argument("expected a boolean: " + value);
+        };
+        auto read = [&](std::initializer_list<const char*> names, auto& destination, auto&& parse) {
+            const auto key = option_key(names);
+            if (!key.empty()) {
+                destination = parse(options.at(key));
+                option_keys.erase(key);
+            }
+            return !key.empty();
+        };
+        auto read_list = [&](std::initializer_list<const char*> names, auto& destination, auto&& parse) {
+            return read(names, destination, [&](const std::string& value) {
+                using Vector = std::decay_t<decltype(destination)>;
+                Vector             result;
+                std::istringstream input(value);
+                std::string        element;
+                if (value.empty() || value.back() == ',')
+                    throw std::invalid_argument("empty list element");
+                while (std::getline(input, element, ','))
+                    result.push_back(parse(element));
+                return result;
+            });
+        };
+        auto read_budget = [&](std::initializer_list<const char*> names, std::initializer_list<const char*> log_names,
+                               auto& destination, auto&& parse) {
+            const bool exact    = read(names, destination, parse);
+            const auto log_name = option_key(log_names);
+            if (!log_name.empty()) {
+                if (exact)
+                    throw std::invalid_argument("conflicting exact and logarithmic budget");
+                const auto exponent = parse_unsigned(options.at(log_name));
+                using Value         = std::decay_t<decltype(destination)>;
+                if (exponent >= static_cast<SInt>(
+                        std::numeric_limits<Value>::max_exponent == 0 ? std::numeric_limits<Value>::digits
+                                                                      : std::numeric_limits<Value>::max_exponent)) {
+                    throw std::invalid_argument("budget exponent is outside the supported range");
+                }
+                if constexpr (std::is_integral_v<Value>)
+                    destination = Value{1} << exponent;
+                else
+                    destination = std::ldexp(Value{1}, static_cast<int>(exponent));
+                option_keys.erase(log_name);
+                return true;
+            }
+            return exact;
+        };
+
+        read({"validate", "validate_simple_graph"}, config.validate_simple_graph, parse_bool);
+        read({"quiet"}, config.quiet, parse_bool);
+        read({"debug"}, config.debug, parse_bool);
+        if (options.count("fixed_radius") && (options.count("r") || options.count("radius"))) {
+            throw std::invalid_argument("conflicting fixed radius options");
+        }
+        const bool fixed_radius =
+            read({"fixed_radius"}, config.r, parse_float) || options.count("r") || options.count("radius");
+        read({"fast", "allow_duplicates"}, config.allow_duplicates, parse_bool);
+        read({"approx"}, config.approx, parse_bool);
+        if (options.count("exact")) {
+            if (options.count("approx"))
+                throw std::invalid_argument("conflicting exact and approx options");
+            config.approx = !parse_bool(options.at("exact"));
+            option_keys.erase("exact");
+        }
+        const bool lower =
+            read({"lower_size_bound", "size_dist_lower_bound", "l"}, config.size_dist_lower_bound, parse_unsigned);
+        const bool upper =
+            read({"upper_size_bound", "size_dist_upper_bound", "u"}, config.size_dist_upper_bound, parse_unsigned);
+        if (config.size_dist_lower_bound < 2
+            || (config.size_dist_upper_bound && config.size_dist_upper_bound < config.size_dist_lower_bound)) {
+            throw std::invalid_argument("hyperedge size bounds must satisfy 2 <= lower <= upper");
+        }
+        read({"alpha", "decay", "size_dist_alpha"}, config.size_dist_alpha, parse_float);
+        read(
+            {"deterministic_size_distribution", "size_dist_deterministic"}, config.size_dist_deterministic, parse_bool);
+        read({"size_decay", "sd"}, config.size_decay, parse_float);
+        read_list({"size_probs", "size_probabilities"}, config.size_probabilities, parse_float);
+        read_list({"size_expected", "size_expected_counts"}, config.size_expected_counts, parse_float);
+        config.size_probabilities_file = get_string_or_default(
+            "size_probs_file", get_string_or_default("size_probabilities_file", config.size_probabilities_file));
+        config.size_expected_counts_file = get_string_or_default(
+            "size_expected_file", get_string_or_default("size_expected_counts_file", config.size_expected_counts_file));
+        read_budget({"edge_budget", "eb"}, {"EB", "log_edge_budget"}, config.edge_budget, parse_float);
+        const bool pin_budget = read_budget(
+            {"pin_budget", "size_dist_pin_budget"}, {"PB", "log_pin_budget"}, config.size_dist_pin_budget,
+            parse_unsigned);
+
+        const bool min_radius =
+            read({"minr", "radius_lower_bound", "min_hyperedge_radius"}, config.min_hyperedge_radius, parse_float);
+        const bool max_radius =
+            read({"maxr", "radius_upper_bound", "max_hyperedge_radius"}, config.max_hyperedge_radius, parse_float);
+        if ((min_radius && lower) || (max_radius && upper)) {
+            throw std::invalid_argument("specify radius bounds or expected size bounds, not both");
+        }
+        const bool radius_exponent =
+            read({"radius_exponent", "hyperedge_radius_exponent"}, config.hyperedge_radius_exponent, parse_float);
+        read({"random_radius"}, config.random_radius, parse_bool);
+        if (radius_exponent || pin_budget)
+            config.random_radius = true;
+        if ((type == GeneratorType::HRGG_2D || type == GeneratorType::H_RHG) && fixed_radius && config.random_radius) {
+            throw std::invalid_argument("specify a fixed radius or a radius distribution, not both");
+        }
+        read({"rq", "radius_quantile", "quantile"}, config.quantile, parse_float);
+        read({"center_g", "center_plexp"}, config.center_plexp, parse_float);
+        if (config.quantile < 0 || config.quantile > 1)
+            throw std::invalid_argument("radius quantile must be in [0, 1]");
+
+        const auto cell_mode = get_string_or_default("partial_cell_mode");
+        if (!cell_mode.empty()) {
+            if (cell_mode == "exact" || cell_mode == "generate_and_check")
+                config.partial_cell_mode = PartialCellMode::GenerateAndCheck;
+            else if (cell_mode == "range" || cell_mode == "approx_range")
+                config.partial_cell_mode = PartialCellMode::EstimateByCoverageRange;
+            else if (cell_mode == "floyd" || cell_mode == "approx_floyd")
+                config.partial_cell_mode = PartialCellMode::EstimateByCoverageFloyd;
+            else
+                throw std::invalid_argument("invalid partial_cell_mode: " + cell_mode);
+        }
+        if (options.count("approx_range") && options.count("approx_floyd")) {
+            throw std::invalid_argument("conflicting geometric approximation modes");
+        }
+        if (get_bool_or_default("approx_range"))
+            config.partial_cell_mode = PartialCellMode::EstimateByCoverageRange;
+        if (get_bool_or_default("approx_floyd"))
+            config.partial_cell_mode = PartialCellMode::EstimateByCoverageFloyd;
+        if (options.count("exact") && parse_bool(options.at("exact")))
+            config.partial_cell_mode = PartialCellMode::GenerateAndCheck;
+
+        const auto mode_key = option_key({"mode", "cigam_mode"});
+        if (!mode_key.empty()) {
+            const auto modes = GetCIGAMModeMap();
+            const auto it    = modes.find(options.at(mode_key));
+            if (it == modes.end())
+                throw std::invalid_argument("invalid CIGAM mode");
+            config.cigam_mode = it->second;
+            option_keys.erase(mode_key);
+        }
+        read({"lambda", "cigam_lambda"}, config.cigam_lambda, parse_float);
+        read_list({"c", "cigam_c"}, config.cigam_c, parse_float);
+        read_list({"breakpoints", "cigam_breakpoints"}, config.cigam_breakpoints, parse_float);
+        const bool sizes = read_list({"sizes", "cigam_sizes"}, config.cigam_sizes, parse_unsigned);
+        if (sizes && (lower || upper))
+            throw std::invalid_argument("specify sizes or size bounds, not both");
+        for (const auto size: config.cigam_sizes) {
+            if (size < 2 || (config.n && size > config.n))
+                throw std::invalid_argument("hyperedge size outside [2, n]");
+        }
+        if (type == GeneratorType::H_GNM && sizes)
+            throw std::invalid_argument("hgnm uses size bounds rather than an explicit sizes list");
+        if (type == GeneratorType::H_GNP
+            && std::adjacent_find(config.cigam_sizes.begin(), config.cigam_sizes.end(), std::greater_equal<>{})
+                   != config.cigam_sizes.end())
+            throw std::invalid_argument("hgnp sizes must be strictly increasing and free of duplicates");
+        if (options.count("hp_floats")) {
+            config.hp_floats = parse_bool(options.at("hp_floats")) ? 1 : -1;
+            option_keys.erase("hp_floats");
+        }
+        if (get_bool_or_default("no_hp_floats"))
+            config.hp_floats = -1;
+    }
 
     if (config.generator == GeneratorType::IMAGE_MESH) {
         const std::string filename = get_string_or_default("filename");
@@ -565,7 +786,16 @@ PGeneratorConfig CreateConfigFromString(const std::string& options_str, PGenerat
         if (format_it == formats.end()) {
             throw std::runtime_error("invalid graph input format");
         }
-        config.input_graph.format = format_it->second;
+        config.input_graph.format       = format_it->second;
+        const auto edges                = get_string_or_default("hyperedge_distribution", "balance-edges");
+        const auto vertices             = get_string_or_default("hypervertex_distribution", "balance-vertices");
+        const auto edge_distributions   = GetHypergraphEdgeDistributionMap();
+        const auto vertex_distributions = GetHypergraphVertexDistributionMap();
+        if (!edge_distributions.count(edges) || !vertex_distributions.count(vertices)) {
+            throw std::invalid_argument("invalid hypergraph input distribution");
+        }
+        config.input_graph.hyperedge_distribution   = edge_distributions.at(edges);
+        config.input_graph.hypervertex_distribution = vertex_distributions.at(vertices);
     }
     {
         const auto        distributions = GetGraphRedistributionMap();
@@ -624,8 +854,6 @@ PGeneratorConfig CreateConfigFromString(const std::string& options_str, PGenerat
     }
 
     if (config.is_hypergraph) {
-        config.validate_simple_graph = false;
-
         if (config.permute) {
             throw std::runtime_error("vertex permutation is not implemented for hypergraphs yet");
         }
@@ -634,7 +862,8 @@ PGeneratorConfig CreateConfigFromString(const std::string& options_str, PGenerat
             throw std::runtime_error("edge weights are not implemented for hypergraphs yet");
         }
 
-        if (config.output_graph.formats.size() == 1 && config.output_graph.formats.front() == FileFormat::EDGE_LIST) {
+        if (!config.output_graph.formats_explicit && config.output_graph.formats.size() == 1
+            && config.output_graph.formats.front() == FileFormat::EDGE_LIST) {
             config.output_graph.formats = {FileFormat::HMETIS};
         }
     }

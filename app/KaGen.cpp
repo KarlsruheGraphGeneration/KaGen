@@ -107,6 +107,7 @@ void SetupCommandLineArguments(CLI::App& app, PGeneratorConfig& config) {
         return [&config, generator] {
             config.generator     = generator;
             config.is_hypergraph = true;
+            if (!config.output_graph.formats_explicit) config.output_graph.formats = {FileFormat::HMETIS};
         };
     };
 
@@ -390,7 +391,8 @@ void SetupCommandLineArguments(CLI::App& app, PGeneratorConfig& config) {
     app.add_flag("-V,--validate", config.validate_simple_graph)
         ->description(
             R"(Validate that the generated graph is undirected and does not have duplicated edges or inconsistent edge weights.
-This is mostly useful for experimental graph generators or when using KaGen to load graphs from disk.)");
+This is mostly useful for experimental graph generators or when using KaGen to load graphs from disk.
+For hypergraphs, checks incidence arrays, vertex IDs, duplicate pins and model-specific duplicate hyperedges.)");
     app.add_flag(
         "--skip-postprocessing", config.skip_postprocessing,
         "Skip postprocessing (repair inconsistency due to floating point inaccuracies etc.)");
@@ -887,10 +889,19 @@ This is mostly useful for experimental graph generators or when using KaGen to l
             ->transform(CLI::CheckedTransformer(GetInputFormatMap()).description(""))
             ->description(R"(The following file formats are supported:
   - metis:          text format used by METIS
+  - hmetis:         native hypergraph format (0, 1, 10, 11)
   - parhip:         binary format used by ParHIP
   - plain-edgelist: text file containing one edge per line, separated by spaces or tabs, starting at 0)");
         cmd->add_flag("--drop-vertex-weights", config.input_graph.drop_vertex_weights, "Drop vertex weights");
         cmd->add_flag("--drop-edge-weights", config.input_graph.drop_edge_weights, "Drop edge weights");
+        cmd->add_option(
+               "--hyperedge-distribution", config.input_graph.hyperedge_distribution,
+               "Hypergraph input: balance-edges or balance-pins")
+            ->transform(CLI::CheckedTransformer(GetHypergraphEdgeDistributionMap()));
+        cmd->add_option(
+               "--hypervertex-distribution", config.input_graph.hypervertex_distribution,
+               "Hypergraph input: balance-vertices or balance-degrees")
+            ->transform(CLI::CheckedTransformer(GetHypergraphVertexDistributionMap()));
 
         cmd->add_option("--input-vtx-width", config.input_graph.vtx_width, "")->capture_default_str();
         cmd->add_option("--input-adjncy-width", config.input_graph.adjncy_width, "")->capture_default_str();
@@ -901,6 +912,7 @@ This is mostly useful for experimental graph generators or when using KaGen to l
     // IO options
     app.add_option("-o,--output", config.output_graph.filename, "Output filename");
     app.add_option("-f,--output-format", config.output_graph.formats)
+        ->each([&config](const std::string&) { config.output_graph.formats_explicit = true; })
         ->transform(CLI::CheckedTransformer(GetOutputFormatMap()).description(""))
         ->description(R"(File formats for the generated graph, available formats are:
   - noop:            do not save the generated graph
@@ -908,6 +920,7 @@ This is mostly useful for experimental graph generators or when using KaGen to l
   - binary-edgelist: binary file containing the generated edges
   - metis:           format used by METIS
   - hmetis:          format used by hMETIS
+  - zoltan:          native hypergraph text format used by Zoltan (.hg)
   - parhip:          binary format used by ParHIP
   - dot:             GraphViz format
   - xtrapulp:        format used by XtraPuLP

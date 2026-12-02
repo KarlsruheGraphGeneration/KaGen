@@ -60,12 +60,14 @@ typedef struct {
 #define MPI_BYTE                8
 #define MPI_UINT64_T            9
 #define MPI_INT64_T             10
+#define MPI_LONG                11
 
 /* Op constants */
 #define MPI_SUM  1
 #define MPI_MAX  2
 #define MPI_MIN  3
 #define MPI_LOR  4
+#define MPI_LAND 5
 
 /* Misc */
 #define MPI_STATUS_IGNORE   ((MPI_Status*)0)
@@ -77,7 +79,7 @@ typedef struct {
 
 /*
  * For derived types created via MPI_Type_contiguous, we encode the total byte
- * size as (size + 1024). Built-in types use IDs 0-10. This lets the helper
+ * size as (size + 1024). Built-in types use IDs below 1024. This lets the helper
  * decode both built-in and derived types from a single integer.
  */
 static inline size_t pseudo_mpi_sizeof(MPI_Datatype type) {
@@ -95,6 +97,7 @@ static inline size_t pseudo_mpi_sizeof(MPI_Datatype type) {
         case MPI_BYTE:                return 1;
         case MPI_UINT64_T:            return sizeof(uint64_t);
         case MPI_INT64_T:             return sizeof(int64_t);
+        case MPI_LONG:                return sizeof(long);
         case MPI_DATATYPE_NULL:       return 0;
         default:                      return 0;
     }

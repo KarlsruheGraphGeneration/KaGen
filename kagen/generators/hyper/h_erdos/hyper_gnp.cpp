@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
 #include <limits>
 #include <memory>
 #include <sstream>
@@ -18,6 +19,34 @@
 #include <vector>
 
 namespace kagen {
+
+PGeneratorConfig
+HyperGNPFactory::NormalizeParameters(PGeneratorConfig config, PEID rank, PEID size, bool output) const {
+    config = GeneratorFactory::NormalizeParameters(std::move(config), rank, size, output);
+
+    const auto& sizes = config.cigam_sizes;
+    if (sizes.empty()) {
+        return config;
+    }
+    // Probabilities and expected counts are matched to sizes by position, so the sizes must already be strictly
+    // increasing: reordering or merging them would silently pair sizes with the wrong values.
+    if (std::adjacent_find(sizes.begin(), sizes.end(), std::greater_equal<>{}) != sizes.end()) {
+        throw ConfigurationError("HGNP explicit sizes must be strictly increasing and free of duplicates");
+    }
+    if (sizes.front() < 2 || sizes.back() > config.n) {
+        throw ConfigurationError("HGNP explicit sizes must be in [2, n]");
+    }
+    if (config.edge_budget > 0.0 || config.size_dist_pin_budget > 0) {
+        throw ConfigurationError("HGNP explicit sizes require probabilities or per-size expected counts, not budgets");
+    }
+    // Lists read from files are checked once they are loaded during generation.
+    if ((!config.size_probabilities.empty() && config.size_probabilities.size() != sizes.size())
+        || (!config.size_expected_counts.empty() && config.size_expected_counts.size() != sizes.size())) {
+        throw ConfigurationError(
+            "HGNP requires one probability/expected count per explicit size (in increasing size order)");
+    }
+    return config;
+}
 
 std::unique_ptr<Generator>
 HyperGNPFactory::Create(const PGeneratorConfig& config, const PEID rank, const PEID size) const {
@@ -49,6 +78,12 @@ HyperGNP<BigInt>::HyperGNP(const PGeneratorConfig& config, const PEID rank, cons
 
 template <typename BigInt>
 void HyperGNP<BigInt>::GenerateCSR() {
+    if (!config_.cigam_sizes.empty()) {
+        // HyperGNPFactory::NormalizeParameters validated the sizes (strictly increasing, within [2, n]).
+        const auto& sizes             = config_.cigam_sizes;
+        config_.size_dist_lower_bound = sizes.front();
+        config_.size_dist_upper_bound = sizes.back();
+    }
     const SInt lower_bound = config_.size_dist_lower_bound;
     const SInt hard_upper_bound =
         config_.size_dist_upper_bound != 0 ? std::min(config_.size_dist_upper_bound, config_.n) : config_.n;
@@ -63,6 +98,18 @@ void HyperGNP<BigInt>::GenerateCSR() {
 #endif
         LoadSizeDistributionInputs();
         SelectProbabilityMode();
+    }
+
+    if (!config_.cigam_sizes.empty()) {
+        if (probs_type_ == ProbabilityMode::EdgeBudget || probs_type_ == ProbabilityMode::EdgeAndPinBudget) {
+            throw ConfigurationError("HGNP explicit sizes require probabilities or per-size expected counts, not budgets");
+        }
+        if ((probs_type_ == ProbabilityMode::ExplicitProbabilities
+             && config_.size_probabilities.size() != config_.cigam_sizes.size())
+            || (probs_type_ == ProbabilityMode::ExplicitExpectedCounts
+                && config_.size_expected_counts.size() != config_.cigam_sizes.size())) {
+            throw ConfigurationError("HGNP requires one probability/expected count per explicit size (in increasing size order)");
+        }
     }
 
     const SInt upper_bound = EffectiveUpperBound(hard_upper_bound, lower_bound);
@@ -89,7 +136,6 @@ void HyperGNP<BigInt>::GenerateCSR() {
         ReserveCSRForPlan(plan);
     }
 
-    graph_.hyperedge_offsets.push_back(0);
 
     {
 #ifdef KAGEN_ENABLE_HYPER_INSTRUMENTATION
@@ -125,8 +171,8 @@ void HyperGNP<BigInt>::ReserveCSRForPlan(const std::vector<HGNPSizePlan>& plan) 
         expected_pins += reserve_m * k;
     }
 
-    graph_.hyperedge_offsets.reserve(expected_edges + 1);
-    graph_.hyperedge_pins.reserve(expected_pins);
+    hypergraph_.hyperedge_offsets.reserve(expected_edges + 1);
+    hypergraph_.hyperedge_pins.reserve(expected_pins);
 }
 
 template <typename BigInt>
@@ -148,7 +194,7 @@ void HyperGNP<BigInt>::GenerateHyperedgesFromSizePlan(const HGNPSizePlan& entry)
     }
 
     ExactFixedCountHyperedgeGenerator<BigInt> fixed_count_generator(
-        config_, entry.partition_id, config_.k, rng_, mersenne_, graph_, memory_stats_, floyd_scratch_,
+        config_, entry.partition_id, config_.k, rng_, mersenne_, hypergraph_, memory_stats_, floyd_scratch_,
         debug_logger_ ? &*debug_logger_ : nullptr, &next_debug_hyperedge_id_
 #ifdef KAGEN_ENABLE_HYPER_INSTRUMENTATION
         ,
@@ -794,6 +840,11 @@ template <typename BigInt>
 std::vector<HGNPSizePlan> HyperGNP<BigInt>::BuildGenerationPlan(const SInt lower_bound, const SInt upper_bound) {
     std::vector<HGNPSizePlan> plan;
 
+    if (!config_.cigam_sizes.empty()) {
+        for (const SInt k: config_.cigam_sizes) AppendSizePlanIfNeeded(k, lower_bound, plan);
+        return plan;
+    }
+
     /*
      * EdgeAndPinBudget produces a sparse set of nonzero size counts.
      * Iterating through every k in [lower_bound, upper_bound] would
@@ -1139,14 +1190,18 @@ template <typename BigInt>
 SizeGenerationParameters
 HyperGNP<BigInt>::GetSizeGenerationParameters(const SInt hyperedge_size, const SInt lower_bound) {
     SizeGenerationParameters params;
+    const auto index = config_.cigam_sizes.empty()
+                           ? hyperedge_size - lower_bound
+                           : static_cast<SInt>(std::lower_bound(config_.cigam_sizes.begin(), config_.cigam_sizes.end(), hyperedge_size)
+                                               - config_.cigam_sizes.begin());
 
     switch (probs_type_) {
         case ProbabilityMode::ExplicitProbabilities:
-            params.probability = config_.size_probabilities[hyperedge_size - lower_bound];
+            params.probability = config_.size_probabilities[index];
             break;
 
         case ProbabilityMode::ExplicitExpectedCounts:
-            params.expected_count = config_.size_expected_counts[hyperedge_size - lower_bound];
+            params.expected_count = config_.size_expected_counts[index];
             break;
 
         case ProbabilityMode::EdgeBudget:
@@ -1218,6 +1273,7 @@ void HyperGNP<BigInt>::GenerateBudgetSizeCounts(const SInt lower_bound, const SI
 
 template <typename BigInt>
 SInt HyperGNP<BigInt>::EffectiveUpperBound(SInt hard_upper_bound, SInt lower_bound) {
+    if (!config_.cigam_sizes.empty()) return config_.cigam_sizes.back();
     switch (probs_type_) {
         case ProbabilityMode::ExplicitProbabilities:
             return std::min<SInt>(lower_bound + static_cast<SInt>(config_.size_probabilities.size()) - 1, config_.n);
@@ -1357,7 +1413,7 @@ void HyperGNP<BigInt>::GenerateLocalHyperedges(
             const double write_start = MPI_Wtime();
 #endif
 
-            PushUncompressedHyperedge(graph_, memory_stats_, pins);
+            PushUncompressedHyperedge(hypergraph_, memory_stats_, pins);
 
 #ifdef KAGEN_ENABLE_HYPER_INSTRUMENTATION
             instrumentation_.csr_write_seconds += MPI_Wtime() - write_start;

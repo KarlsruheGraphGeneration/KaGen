@@ -15,7 +15,7 @@ using namespace kagen;
 
 namespace {
 
-Graph GenerateHGNM(PGeneratorConfig config) {
+Hypergraph GenerateHGNM(PGeneratorConfig config) {
     HyperGNMFactory factory;
 
     PEID rank;
@@ -33,7 +33,7 @@ Graph GenerateHGNM(PGeneratorConfig config) {
 
     generator->Finalize(MPI_COMM_WORLD);
 
-    return generator->Take();
+    return std::get<Hypergraph>(generator->TakeInstance());
 }
 
 bool IsRoot() {
@@ -104,7 +104,7 @@ kagen::testing::ExpandedHypergraph Canonicalize(kagen::testing::ExpandedHypergra
 TEST(HGNMTest, GeneratesExactlyMHyperedges) {
     auto config = BaseConfig();
 
-    const Graph local_graph = GenerateHGNM(config);
+    const Hypergraph local_graph = GenerateHGNM(config);
 
     const auto global_hypergraph = kagen::testing::GatherHypergraph(local_graph);
 
@@ -115,13 +115,30 @@ TEST(HGNMTest, GeneratesExactlyMHyperedges) {
     EXPECT_EQ(global_hypergraph.size(), static_cast<std::size_t>(config.m));
 }
 
+TEST(HGNMTest, RanksWithoutHyperedgesStillReturnHypergraphs) {
+    auto config = BaseConfig();
+    config.m = 1;
+
+    const auto local_hypergraph = GenerateHGNM(config);
+    EXPECT_EQ(local_hypergraph.hyperedge_offsets.size(), local_hypergraph.NumberOfLocalHyperedges() + 1);
+    if (local_hypergraph.NumberOfLocalHyperedges() == 0) {
+        EXPECT_EQ(local_hypergraph.hyperedge_offsets, (HyperedgeOffsets{0}));
+        EXPECT_EQ(local_hypergraph.NumberOfLocalPins(), 0);
+    }
+
+    const auto global_hypergraph = kagen::testing::GatherHypergraph(local_hypergraph);
+    if (IsRoot()) {
+        EXPECT_EQ(global_hypergraph.size(), 1);
+    }
+}
+
 TEST(HGNMTest, FixedSizeProducesOnlyRequestedSize) {
     auto config = BaseConfig();
 
     config.size_dist_lower_bound = 5;
     config.size_dist_upper_bound = 5;
 
-    const Graph local_graph = GenerateHGNM(config);
+    const Hypergraph local_graph = GenerateHGNM(config);
 
     const auto global_hypergraph = kagen::testing::GatherHypergraph(local_graph);
 
@@ -142,7 +159,7 @@ TEST(HGNMTest, HyperedgeSizesStayInsideConfiguredBounds) {
     config.size_dist_lower_bound = 3;
     config.size_dist_upper_bound = 9;
 
-    const Graph local_graph = GenerateHGNM(config);
+    const Hypergraph local_graph = GenerateHGNM(config);
 
     const auto global_hypergraph = kagen::testing::GatherHypergraph(local_graph);
 
@@ -160,7 +177,7 @@ TEST(HGNMTest, HyperedgeSizesStayInsideConfiguredBounds) {
 TEST(HGNMTest, HyperedgesContainNoDuplicatePins) {
     auto config = BaseConfig();
 
-    const Graph local_graph = GenerateHGNM(config);
+    const Hypergraph local_graph = GenerateHGNM(config);
 
     const auto global_hypergraph = kagen::testing::GatherHypergraph(local_graph);
 
@@ -182,7 +199,7 @@ TEST(HGNMTest, HyperedgesAreUniqueByDefault) {
 
     config.allow_duplicates = false;
 
-    const Graph local_graph = GenerateHGNM(config);
+    const Hypergraph local_graph = GenerateHGNM(config);
 
     auto global_hypergraph = kagen::testing::GatherHypergraph(local_graph);
 
@@ -210,7 +227,7 @@ TEST(HGNMTest, PinBudgetIsSatisfiedExactly) {
     //
     config.size_dist_pin_budget = 500;
 
-    const Graph local_graph = GenerateHGNM(config);
+    const Hypergraph local_graph = GenerateHGNM(config);
 
     const auto global_hypergraph = kagen::testing::GatherHypergraph(local_graph);
 
@@ -244,7 +261,7 @@ TEST(HGNMTest, DeterministicSizeDistributionHasExpectedCounts) {
     config.size_dist_deterministic = true;
     config.size_decay              = 0.5;
 
-    const Graph local_graph = GenerateHGNM(config);
+    const Hypergraph local_graph = GenerateHGNM(config);
 
     const auto global_hypergraph = kagen::testing::GatherHypergraph(local_graph);
 
@@ -275,11 +292,11 @@ TEST(HGNMTest, SameSeedProducesSameHypergraph) {
 
     config.seed = 42;
 
-    const Graph first_local = GenerateHGNM(config);
+    const Hypergraph first_local = GenerateHGNM(config);
 
     const auto first_global = kagen::testing::GatherHypergraph(first_local);
 
-    const Graph second_local = GenerateHGNM(config);
+    const Hypergraph second_local = GenerateHGNM(config);
 
     const auto second_global = kagen::testing::GatherHypergraph(second_local);
 
@@ -301,7 +318,7 @@ TEST(HGNMTest, ApproximateModePreservesBasicModelConstraints) {
     config.size_dist_lower_bound = 3;
     config.size_dist_upper_bound = 8;
 
-    const Graph local_graph = GenerateHGNM(config);
+    const Hypergraph local_graph = GenerateHGNM(config);
 
     auto global_hypergraph = kagen::testing::GatherHypergraph(local_graph);
 

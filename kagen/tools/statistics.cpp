@@ -1,16 +1,20 @@
 #include "kagen/tools/statistics.h"
 
 #include "kagen/definitions.h"
+#include "kagen/kagen.h"
 #include "kagen/tools/utils.h"
 
 #include <mpi.h>
 
 #include <algorithm>
+#include <bit>
 #include <cassert>
 #include <cmath>
 #include <iomanip>
 #include <iostream>
 #include <limits>
+#include <string>
+#include <unordered_map>
 #include <unordered_set>
 
 namespace kagen {
@@ -90,6 +94,14 @@ LPFloat ReduceSD(const SInt value, MPI_Comm comm) {
     return 0.0; // non-root
 }
 
+namespace {
+// Reduces already-computed local min/sum/max degrees into global DegreeStatistics.
+DegreeStatistics ReduceLocalDegreeStatistics(
+    const SInt local_min, const SInt local_sum, const SInt local_max, const SInt global_num_nodes, MPI_Comm comm) {
+    return {ReduceMin(local_min, comm), 1.0 * ReduceSum(local_sum, comm) / global_num_nodes, ReduceMax(local_max, comm)};
+}
+} // namespace
+
 DegreeStatistics ReduceDegreeStatistics(const Edgelist& edges, const SInt global_num_nodes, MPI_Comm comm) {
     assert(std::is_sorted(edges.begin(), edges.end()));
 
@@ -120,15 +132,22 @@ DegreeStatistics ReduceDegreeStatistics(const Edgelist& edges, const SInt global
     }
     update(cur_degree);
 
-    SInt global_min = 0, global_sum = 0, global_max = 0;
-    MPI_Reduce(&min, &global_min, 1, MPI_UNSIGNED_LONG_LONG, MPI_MIN, ROOT, comm);
-    MPI_Reduce(&sum, &global_sum, 1, MPI_UNSIGNED_LONG_LONG, MPI_SUM, ROOT, comm);
-    MPI_Reduce(&max, &global_max, 1, MPI_UNSIGNED_LONG_LONG, MPI_MAX, ROOT, comm);
+    return ReduceLocalDegreeStatistics(min, sum, max, global_num_nodes, comm);
+}
 
-    PEID size = 0;
-    MPI_Comm_size(comm, &size);
+DegreeStatistics ReduceDegreeStatistics(const XadjArray& xadj, const SInt global_num_nodes, MPI_Comm comm) {
+    SInt min = std::numeric_limits<SInt>::max();
+    SInt sum = 0;
+    SInt max = std::numeric_limits<SInt>::lowest();
 
-    return {global_min, 1.0 * global_sum / global_num_nodes, global_max};
+    for (std::size_t i = 0; i + 1 < xadj.size(); ++i) {
+        const SInt deg = xadj[i + 1] - xadj[i];
+        min            = std::min(min, deg);
+        max            = std::max(max, deg);
+        sum += deg;
+    }
+
+    return ReduceLocalDegreeStatistics(min, sum, max, global_num_nodes, comm);
 }
 
 std::vector<SInt> ComputeDegreeBins(const Edgelist& edges, const VertexRange vertex_range, MPI_Comm comm) {
@@ -167,19 +186,48 @@ std::vector<SInt> ComputeDegreeBins(const Edgelist& edges, const VertexRange ver
     return global_bins;
 }
 
+std::vector<SInt> ComputeDegreeBins(const XadjArray& xadj, MPI_Comm comm) {
+    std::vector<SInt> bins(std::numeric_limits<SInt>::digits);
+
+    for (std::size_t i = 0; i + 1 < xadj.size(); ++i) {
+        const SInt deg = xadj[i + 1] - xadj[i];
+        const SInt bin = (deg == 0) ? 0 : (std::log2(deg) + 1);
+        ++bins[bin];
+    }
+
+    std::vector<SInt> global_bins(bins.size());
+    MPI_Reduce(bins.data(), global_bins.data(), bins.size(), KAGEN_MPI_SINT, MPI_SUM, ROOT, comm);
+
+    return global_bins;
+}
+
+namespace {
+// Shared tail for ComputeEdgeLocality: given how many of the local edge endpoints are cut edges (point outside
+// vertex_range) and the local edge count, reduces both and turns them into a locality fraction.
+double ReduceEdgeLocality(const SInt num_local_cut_edges, const SInt num_local_edges, MPI_Comm comm) {
+    const SInt num_global_cut_edges = ReduceSum(num_local_cut_edges, comm);
+    const SInt num_global_edges     = ReduceSum(num_local_edges, comm);
+    return 1.0 - DivideOrDefault(static_cast<double>(num_global_cut_edges), static_cast<double>(num_global_edges), 0.0);
+}
+
+// Shared tail for ComputeNumberOfGhostNodes: reduces the count of distinct out-of-range endpoints found locally.
+SInt ReduceNumberOfGhostNodes(const std::unordered_set<SInt>& ghost_nodes, MPI_Comm comm) {
+    return ReduceSum(static_cast<SInt>(ghost_nodes.size()), comm);
+}
+} // namespace
+
 double ComputeEdgeLocality(const Edgelist& edges, const VertexRange vertex_range, MPI_Comm comm) {
     const SInt num_local_cut_edges = std::count_if(edges.begin(), edges.end(), [&vertex_range](const auto& edge) {
         return std::get<1>(edge) < vertex_range.first || std::get<1>(edge) >= vertex_range.second;
     });
-    const SInt num_local_edges     = edges.size();
+    return ReduceEdgeLocality(num_local_cut_edges, edges.size(), comm);
+}
 
-    SInt num_global_cut_edges = 0;
-    SInt num_global_edges     = 0;
-
-    MPI_Reduce(&num_local_cut_edges, &num_global_cut_edges, 1, MPI_UNSIGNED_LONG_LONG, MPI_SUM, ROOT, comm);
-    MPI_Reduce(&num_local_edges, &num_global_edges, 1, MPI_UNSIGNED_LONG_LONG, MPI_SUM, ROOT, comm);
-
-    return 1.0 - DivideOrDefault(static_cast<double>(num_global_cut_edges), static_cast<double>(num_global_edges), 0.0);
+double ComputeEdgeLocality(const AdjncyArray& adjncy, const VertexRange vertex_range, MPI_Comm comm) {
+    const SInt num_local_cut_edges = std::count_if(adjncy.begin(), adjncy.end(), [&vertex_range](const SInt to) {
+        return to < vertex_range.first || to >= vertex_range.second;
+    });
+    return ReduceEdgeLocality(num_local_cut_edges, adjncy.size(), comm);
 }
 
 SInt ComputeNumberOfGhostNodes(const Edgelist& edges, const VertexRange vertex_range, MPI_Comm comm) {
@@ -191,10 +239,19 @@ SInt ComputeNumberOfGhostNodes(const Edgelist& edges, const VertexRange vertex_r
         }
     }
 
-    const SInt num_local_ghost_nodes  = ghost_nodes.size();
-    SInt       num_global_ghost_nodes = 0;
-    MPI_Reduce(&num_local_ghost_nodes, &num_global_ghost_nodes, 1, MPI_UNSIGNED_LONG_LONG, MPI_SUM, ROOT, comm);
-    return num_global_ghost_nodes;
+    return ReduceNumberOfGhostNodes(ghost_nodes, comm);
+}
+
+SInt ComputeNumberOfGhostNodes(const AdjncyArray& adjncy, const VertexRange vertex_range, MPI_Comm comm) {
+    std::unordered_set<SInt> ghost_nodes;
+
+    for (const SInt to: adjncy) {
+        if (to < vertex_range.first || to >= vertex_range.second) {
+            ghost_nodes.insert(to);
+        }
+    }
+
+    return ReduceNumberOfGhostNodes(ghost_nodes, comm);
 }
 
 namespace {
@@ -266,45 +323,165 @@ void PrintBasicStatistics(
     PrintBasicStatistics(xadj.size() - 1, adjncy.size(), root, comm);
 }
 
-std::vector<SInt> ComputeHyperedgeSizeBins(const Graph& graph, MPI_Comm comm) {
-    std::vector<SInt> bins(std::numeric_limits<SInt>::digits);
+namespace {
+//! Bin 0 holds the value 0; bin i > 0 holds values in [2^(i-1), 2^i).
+SInt LogBin(const SInt value) {
+    return static_cast<SInt>(std::bit_width(value));
+}
 
-    for (std::size_t e = 0; e + 1 < graph.hyperedge_offsets.size(); ++e) {
-        const SInt size = graph.hyperedge_offsets[e + 1] - graph.hyperedge_offsets[e];
-        const SInt bin  = (size == 0) ? 0 : (std::log2(size) + 1);
-        ++bins[bin];
-    }
-
+std::vector<SInt> ReduceBins(const std::vector<SInt>& bins, MPI_Comm comm) {
     std::vector<SInt> global_bins(bins.size());
     MPI_Reduce(bins.data(), global_bins.data(), bins.size(), KAGEN_MPI_SINT, MPI_SUM, ROOT, comm);
-
     return global_bins;
 }
 
-std::vector<SInt> ComputeHypergraphNodeDegreeBins(const Graph& graph, MPI_Comm comm) {
-    std::vector<SInt> local_degrees(graph.NumberOfLocalVertices(), 0);
-
-    for (const SInt pin: graph.hyperedge_pins) {
-        if (pin >= graph.vertex_range.first && pin < graph.vertex_range.second) {
-            ++local_degrees[pin - graph.vertex_range.first];
+//! Number of pins of local hyperedge `e`, counting explicit pins and compressed pin ranges.
+SInt LocalHyperedgeSize(const Hypergraph& graph, const SInt e) {
+    SInt size = 0;
+    if (graph.hyperedge_offsets.size() > e + 1) {
+        size += graph.hyperedge_offsets[e + 1] - graph.hyperedge_offsets[e];
+    }
+    if (graph.hyperedge_range_offsets.size() > e + 1) {
+        for (SInt r = graph.hyperedge_range_offsets[e]; r < graph.hyperedge_range_offsets[e + 1]; ++r) {
+            size += graph.hyperedge_ranges[r].end - graph.hyperedge_ranges[r].begin;
         }
     }
+    return size;
+}
+} // namespace
 
-    std::vector<SInt> bins(std::numeric_limits<SInt>::digits);
+std::vector<SInt> ComputeHyperedgeSizeBins(const Hypergraph& graph, MPI_Comm comm) {
+    std::vector<SInt> bins(std::numeric_limits<SInt>::digits + 1);
+    for (SInt e = 0; e < graph.NumberOfLocalHyperedges(); ++e) {
+        ++bins[LogBin(LocalHyperedgeSize(graph, e))];
+    }
+    return ReduceBins(bins, comm);
+}
 
-    for (const SInt degree: local_degrees) {
-        const SInt bin = (degree == 0) ? 0 : (std::log2(degree) + 1);
-        ++bins[bin];
+std::vector<SInt> ComputeHypergraphNodeDegreeBins(const Hypergraph& graph, MPI_Comm comm) {
+    // A vertex's degree counts pins on every rank. Each pin or pin range [b, e) becomes the difference events +1 at
+    // b and -1 at e, sent to the owners of b and e; the owners turn them into degrees by a prefix sum that starts
+    // with the net events of all lower ranks. This never expands pin ranges.
+    PEID rank;
+    MPI_Comm_rank(comm, &rank);
+    const auto        ranges = AllgatherVertexRange(graph.vertex_range, comm);
+    std::vector<SInt> firsts;
+    SInt              n = 0;
+    for (const auto& [first, end]: ranges) {
+        firsts.push_back(first);
+        n = std::max(n, end);
+    }
+    auto owner = [&](const SInt vertex) {
+        return static_cast<PEID>(std::upper_bound(firsts.begin(), firsts.end(), vertex) - firsts.begin() - 1);
+    };
+
+    std::unordered_map<PEID, std::vector<SInt>> increments, decrements;
+    auto add = [&](const SInt begin, const SInt end) {
+        if (begin < n) {
+            increments[owner(begin)].push_back(begin);
+        }
+        if (end < n) {
+            decrements[owner(end)].push_back(end);
+        }
+    };
+    for (const SInt pin: graph.hyperedge_pins) {
+        add(pin, pin + 1);
+    }
+    for (const auto& range: graph.hyperedge_ranges) {
+        add(range.begin, range.end);
+    }
+    const auto received_increments = ExchangeMessageBuffers(std::move(increments), KAGEN_MPI_SINT, comm);
+    const auto received_decrements = ExchangeMessageBuffers(std::move(decrements), KAGEN_MPI_SINT, comm);
+
+    // Degrees are non-negative, so unsigned wrap-around in the differences cancels out.
+    std::vector<SInt> differences(graph.NumberOfLocalVertices(), 0);
+    for (const SInt vertex: received_increments) {
+        ++differences[vertex - graph.vertex_range.first];
+    }
+    for (const SInt vertex: received_decrements) {
+        --differences[vertex - graph.vertex_range.first];
+    }
+    const SInt local_net = received_increments.size() - received_decrements.size();
+    SInt       degree    = 0;
+    MPI_Exscan(&local_net, &degree, 1, KAGEN_MPI_SINT, MPI_SUM, comm);
+    if (rank == ROOT) {
+        degree = 0;
     }
 
-    std::vector<SInt> global_bins(bins.size());
-    MPI_Reduce(bins.data(), global_bins.data(), bins.size(), KAGEN_MPI_SINT, MPI_SUM, ROOT, comm);
-
-    return global_bins;
+    std::vector<SInt> bins(std::numeric_limits<SInt>::digits + 1);
+    for (const SInt difference: differences) {
+        degree += difference;
+        ++bins[LogBin(degree)];
+    }
+    return ReduceBins(bins, comm);
 }
 
 void PrintBasicStatistics(const Edgelist& edges, const VertexRange vertex_range, const bool root, MPI_Comm comm) {
     PrintBasicStatistics(vertex_range.second - vertex_range.first, edges.size(), root, comm);
+}
+
+namespace {
+struct AdvancedStatistics {
+    double             density;
+    DegreeStatistics   degree;
+    std::vector<SInt>  degree_bins;
+    double             edge_locality;
+    SInt               global_num_nodes;
+    SInt               global_num_ghost_nodes;
+};
+
+void PrintAdvancedStatistics(const AdvancedStatistics& stats) {
+    std::cout << "Density: " << std::fixed << std::setprecision(4) << stats.density << "\n";
+    std::cout << "Degrees: [Min=" << stats.degree.min << " | Mean=" << std::fixed << std::setprecision(1)
+               << stats.degree.mean << " | Max=" << stats.degree.max << "]\n";
+
+    // Find last non-empty degree bin
+    SInt last_nonempty_degree_bin = 0;
+    for (SInt i = 0; i < stats.degree_bins.size(); ++i) {
+        if (stats.degree_bins[i] > 0) {
+            last_nonempty_degree_bin = i;
+        }
+    }
+
+    // Print degree bins
+    const SInt digits10 = std::log10(SInt{1} << last_nonempty_degree_bin) + 1;
+
+    std::cout << "Degree bins:\n";
+    for (SInt i = 0; i <= last_nonempty_degree_bin; ++i) {
+        const SInt from = (i == 0) ? 0 : SInt{1} << (i - 1);
+        const SInt to   = 2 * from;
+        std::cout << "  Degree in [" << std::setw(digits10) << from << ", " << std::setw(digits10) << to
+                  << "): " << stats.degree_bins[i] << "\n";
+    }
+
+    // Print locality statistics
+    const double ghost_node_fraction =
+        1.0 * stats.global_num_ghost_nodes / (stats.global_num_nodes + stats.global_num_ghost_nodes);
+    std::cout << "Edge locality: " << std::fixed << std::setprecision(4) << stats.edge_locality << std::endl;
+    std::cout << "Fraction of ghost nodes: " << std::fixed << std::setprecision(4) << ghost_node_fraction
+              << std::endl;
+    std::cout << "  There are " << stats.global_num_nodes << " real vertices and " << stats.global_num_ghost_nodes
+              << " ghost vertices" << std::endl;
+}
+} // namespace
+
+void PrintAdvancedStatistics(
+    const XadjArray& xadj, const AdjncyArray& adjncy, const VertexRange vertex_range, const bool root, MPI_Comm comm) {
+    const auto local_num_nodes  = xadj.size() - 1;
+    const auto global_num_nodes = ReduceSum(local_num_nodes, comm);
+    const auto global_num_edges = ReduceSum(adjncy.size(), comm);
+
+    const double density  = 1.0 * global_num_edges / global_num_nodes / (global_num_nodes - 1);
+    const auto   degree   = ReduceDegreeStatistics(xadj, global_num_nodes, comm);
+    const auto   degree_bins = ComputeDegreeBins(xadj, comm);
+
+    const double edge_locality          = ComputeEdgeLocality(adjncy, vertex_range, comm);
+    const SInt   global_num_ghost_nodes = ComputeNumberOfGhostNodes(adjncy, vertex_range, comm);
+
+    if (root) {
+        PrintAdvancedStatistics(
+            AdvancedStatistics{density, degree, degree_bins, edge_locality, global_num_nodes, global_num_ghost_nodes});
+    }
 }
 
 void PrintAdvancedStatistics(Edgelist& edges, const VertexRange vertex_range, const bool root, MPI_Comm comm) {
@@ -316,53 +493,23 @@ void PrintAdvancedStatistics(Edgelist& edges, const VertexRange vertex_range, co
     // Compute degree statistics
     const auto local_num_nodes  = vertex_range.second - vertex_range.first;
     const auto global_num_nodes = ReduceSum(local_num_nodes, comm);
-    const auto local_num_edges  = edges.size();
-    const auto global_num_edges = ReduceSum(local_num_edges, comm);
+    const auto global_num_edges = ReduceSum(edges.size(), comm);
 
-    const double density = 1.0 * global_num_edges / global_num_nodes / (global_num_nodes - 1);
-    const auto [min_degree, mean_degree, max_degree] = ReduceDegreeStatistics(edges, global_num_nodes, comm);
-    const auto degree_bins                           = ComputeDegreeBins(edges, vertex_range, comm);
+    const double density     = 1.0 * global_num_edges / global_num_nodes / (global_num_nodes - 1);
+    const auto   degree      = ReduceDegreeStatistics(edges, global_num_nodes, comm);
+    const auto   degree_bins = ComputeDegreeBins(edges, vertex_range, comm);
 
     // Compute locality statistics
     const double edge_locality          = ComputeEdgeLocality(edges, vertex_range, comm);
     const SInt   global_num_ghost_nodes = ComputeNumberOfGhostNodes(edges, vertex_range, comm);
-    const double ghost_node_fraction    = 1.0 * global_num_ghost_nodes / (global_num_nodes + global_num_ghost_nodes);
 
-    // Print on root
     if (root) {
-        std::cout << "Density: " << std::fixed << std::setprecision(4) << density << "\n";
-        std::cout << "Degrees: [Min=" << min_degree << " | Mean=" << std::fixed << std::setprecision(1) << mean_degree
-                  << " | Max=" << max_degree << "]\n";
-
-        // Find last non-empty degree bin
-        SInt last_nonempty_degree_bin = 0;
-        for (SInt i = 0; i < degree_bins.size(); ++i) {
-            if (degree_bins[i] > 0) {
-                last_nonempty_degree_bin = i;
-            }
-        }
-
-        // Print degree bins
-        const SInt digits10 = std::log10(1 << last_nonempty_degree_bin) + 1;
-
-        std::cout << "Degree bins:\n";
-        for (SInt i = 0; i <= last_nonempty_degree_bin; ++i) {
-            const SInt from = (i == 0) ? 0 : 1 << (i - 1);
-            const SInt to   = 2 * from;
-            std::cout << "  Degree in [" << std::setw(digits10) << from << ", " << std::setw(digits10) << to
-                      << "): " << degree_bins[i] << "\n";
-        }
-
-        // Print locality statistics
-        std::cout << "Edge locality: " << std::fixed << std::setprecision(4) << edge_locality << std::endl;
-        std::cout << "Fraction of ghost nodes: " << std::fixed << std::setprecision(4) << ghost_node_fraction
-                  << std::endl;
-        std::cout << "  There are " << global_num_nodes << " real vertices and " << global_num_ghost_nodes
-                  << " ghost vertices" << std::endl;
+        PrintAdvancedStatistics(
+            AdvancedStatistics{density, degree, degree_bins, edge_locality, global_num_nodes, global_num_ghost_nodes});
     }
 }
 
-void PrintBasicHypergraphStatistics(const Graph& graph, bool root, MPI_Comm comm) {
+void PrintBasicHypergraphStatistics(const Hypergraph& graph, bool root, MPI_Comm comm) {
     const SInt local_num_vertices   = graph.vertex_range.second - graph.vertex_range.first;
     const SInt local_num_hyperedges = graph.NumberOfLocalHyperedges();
     const SInt local_num_pins       = graph.NumberOfLocalPins();
@@ -399,36 +546,33 @@ void PrintBins(const std::string& name, const std::vector<SInt>& bins) {
         }
     }
 
-    const SInt digits10 = last_nonempty_bin == 0 ? 1 : std::log10(1 << last_nonempty_bin) + 1;
+    // Bin i > 0 covers [2^(i-1), 2^i); the upper bound of the last bin does not fit into SInt.
+    auto bound = [](const SInt i) {
+        return i >= std::numeric_limits<SInt>::digits ? std::string("2^64") : std::to_string(SInt{1} << i);
+    };
+    const auto width = static_cast<int>(bound(last_nonempty_bin).size());
 
     std::cout << name << ":\n";
     for (SInt i = 0; i <= last_nonempty_bin; ++i) {
-        const SInt from = (i == 0) ? 0 : 1 << (i - 1);
-        const SInt to   = 2 * from;
-
-        std::cout << "  [" << std::setw(digits10) << from << ", " << std::setw(digits10) << to << "): " << bins[i]
-                  << "\n";
+        const std::string from = i == 0 ? "0" : bound(i - 1);
+        const std::string to   = i == 0 ? "0" : bound(i);
+        std::cout << "  [" << std::setw(width) << from << ", " << std::setw(width) << to << "): " << bins[i] << "\n";
     }
 }
 } // namespace
 
-void PrintAdvancedHypergraphStatistics(const Graph& graph, const bool root, MPI_Comm comm) {
-    PrintBasicHypergraphStatistics(graph, root, comm);
-
+void PrintAdvancedHypergraphStatistics(const Hypergraph& graph, const bool root, MPI_Comm comm) {
+    // Basic statistics are printed separately by the caller.
     SInt local_min_size = std::numeric_limits<SInt>::max();
     SInt local_max_size = 0;
     SInt local_size_sum = 0;
 
-    for (std::size_t e = 0; e + 1 < graph.hyperedge_offsets.size(); ++e) {
-        const SInt size = graph.hyperedge_offsets[e + 1] - graph.hyperedge_offsets[e];
+    for (SInt e = 0; e < graph.NumberOfLocalHyperedges(); ++e) {
+        const SInt size = LocalHyperedgeSize(graph, e);
 
         local_min_size = std::min(local_min_size, size);
         local_max_size = std::max(local_max_size, size);
         local_size_sum += size;
-    }
-
-    if (graph.NumberOfLocalHyperedges() == 0) {
-        local_min_size = 0;
     }
 
     const SInt global_min_size     = ReduceMin(local_min_size, comm);
@@ -439,7 +583,8 @@ void PrintAdvancedHypergraphStatistics(const Graph& graph, const bool root, MPI_
     const auto hyperedge_size_bins = ComputeHyperedgeSizeBins(graph, comm);
 
     if (root) {
-        std::cout << "Hyperedge size:    [Min=" << global_min_size << " | Mean=" << std::fixed << std::setprecision(1)
+        std::cout << "Hyperedge size:    [Min=" << (global_m == 0 ? 0 : global_min_size) << " | Mean=" << std::fixed
+                  << std::setprecision(1)
                   << DivideOrDefault(static_cast<double>(global_size_sum), static_cast<double>(global_m), 0.0)
                   << " | Max=" << global_max_size << "]\n";
 

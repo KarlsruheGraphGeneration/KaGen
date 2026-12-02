@@ -3,6 +3,7 @@
 #include "kagen/generators/generator.h"
 #include "kagen/generators/hyper/h_geometric/hyper_rgg2d_policy.h"
 #include "kagen/hypergraph/hyperedge_builder.h"
+#include "kagen/hypergraph/hypergraph_utils.h"
 #include "kagen/kagen.h"
 #include "kagen/sampling/hash.hpp"
 
@@ -264,17 +265,11 @@ void HyperRGG2D::GenerateEdges(const SInt chunk_row, const SInt chunk_column) {
 }
 
 void HyperRGG2D::ObserveHyperedgeAndMaybeReserve(std::size_t pins, std::size_t ranges) {
-    const std::size_t needed_pins = graph_.hyperedge_pins.size() + pins;
-    if (needed_pins > graph_.hyperedge_pins.capacity()) {
-        const std::size_t slack = std::min<std::size_t>(needed_pins / 8, 1'000'000);
-        graph_.hyperedge_pins.reserve(needed_pins + slack);
-    }
+    const std::size_t needed_pins = hypergraph_.hyperedge_pins.size() + pins;
+    ReserveForAppend(hypergraph_.hyperedge_pins, needed_pins);
 
-    const std::size_t needed_ranges = graph_.hyperedge_ranges.size() + ranges;
-    if (needed_ranges > graph_.hyperedge_ranges.capacity()) {
-        const std::size_t slack = std::min<std::size_t>(needed_ranges / 8, 100'000);
-        graph_.hyperedge_ranges.reserve(needed_ranges + slack);
-    }
+    const std::size_t needed_ranges = hypergraph_.hyperedge_ranges.size() + ranges;
+    ReserveForAppend(hypergraph_.hyperedge_ranges, needed_ranges);
 }
 
 void HyperRGG2D::PushHyperedgeCompressed(const std::vector<SInt>& pins, const std::vector<PinRange>& ranges) {
@@ -285,36 +280,36 @@ void HyperRGG2D::PushHyperedgeCompressed(const std::vector<SInt>& pins, const st
         std::max(local_memory_stats_.max_ranges_per_hyperedge, static_cast<SInt>(ranges.size()));
     ObserveHyperedgeAndMaybeReserve(pins.size(), ranges.size());
 
-    if (graph_.hyperedge_offsets.empty()) {
-        graph_.hyperedge_offsets.push_back(0);
+    if (hypergraph_.hyperedge_offsets.empty()) {
+        hypergraph_.hyperedge_offsets.push_back(0);
     }
 
-    if (graph_.hyperedge_range_offsets.empty()) {
-        graph_.hyperedge_range_offsets.push_back(0);
+    if (hypergraph_.hyperedge_range_offsets.empty()) {
+        hypergraph_.hyperedge_range_offsets.push_back(0);
     }
 
-    graph_.hyperedge_pins.insert(graph_.hyperedge_pins.end(), pins.begin(), pins.end());
-    graph_.hyperedge_offsets.push_back(graph_.hyperedge_pins.size());
+    hypergraph_.hyperedge_pins.insert(hypergraph_.hyperedge_pins.end(), pins.begin(), pins.end());
+    hypergraph_.hyperedge_offsets.push_back(hypergraph_.hyperedge_pins.size());
 
-    graph_.hyperedge_ranges.insert(graph_.hyperedge_ranges.end(), ranges.begin(), ranges.end());
-    graph_.hyperedge_range_offsets.push_back(graph_.hyperedge_ranges.size());
+    hypergraph_.hyperedge_ranges.insert(hypergraph_.hyperedge_ranges.end(), ranges.begin(), ranges.end());
+    hypergraph_.hyperedge_range_offsets.push_back(hypergraph_.hyperedge_ranges.size());
 }
 
 void HyperRGG2D::GenerateCSR() {
     const std::size_t expected_local_hyperedges = (static_cast<std::size_t>(config_.m) + size_ - 1) / size_;
 
-    graph_.hyperedge_offsets.reserve(expected_local_hyperedges + 1);
-    graph_.hyperedge_range_offsets.reserve(expected_local_hyperedges + 1);
+    hypergraph_.hyperedge_offsets.reserve(expected_local_hyperedges + 1);
+    hypergraph_.hyperedge_range_offsets.reserve(expected_local_hyperedges + 1);
 
     if (config_.size_dist_pin_budget > 0) {
         const std::size_t expected_local_pins =
             (static_cast<std::size_t>(config_.size_dist_pin_budget) + size_ - 1) / size_;
 
-        graph_.hyperedge_pins.reserve(expected_local_pins);
+        hypergraph_.hyperedge_pins.reserve(expected_local_pins);
     }
     policy_ = std::make_unique<HyperRGG2DPolicy>(*this);
 
-    GenerateGeometry();
+    GenerateGeometry(hypergraph_.vertex_range, hypergraph_.coordinates);
 
     policy_.reset();
     if (config_.debug) {
@@ -333,7 +328,7 @@ void HyperRGG2D::FinalizeCSR(MPI_Comm comm) {
     int rank = 0;
     MPI_Comm_rank(comm, &rank);
 
-    const SInt local_pins                 = static_cast<SInt>(graph_.hyperedge_pins.size());
+    const SInt local_pins                 = static_cast<SInt>(hypergraph_.hyperedge_pins.size());
     const SInt local_max_hyperedge_pins   = local_memory_stats_.max_pins_per_hyperedge;
     const SInt local_max_hyperedge_ranges = local_memory_stats_.max_ranges_per_hyperedge;
 

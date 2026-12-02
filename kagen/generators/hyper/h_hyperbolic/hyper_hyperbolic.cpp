@@ -223,7 +223,7 @@ Hyper_HyperbolicFactory::Create(const PGeneratorConfig& config, const PEID rank,
 
 template <typename Double>
 Hyper_Hyperbolic<Double>::Hyper_Hyperbolic(const PGeneratorConfig& config, PEID rank, PEID size)
-    : CSROnlyGenerator(),
+    : HypergraphGenerator(),
       config_(config),
       rank_(rank),
       size_(size),
@@ -755,9 +755,9 @@ void Hyper_Hyperbolic<Double>::GenerateCSR() {
         exact_local_m += std::get<0>(center_chunks_[i]);
     }
 
-    graph_.hyperedge_offsets.reserve(static_cast<std::size_t>(exact_local_m) + 1);
+    hypergraph_.hyperedge_offsets.reserve(static_cast<std::size_t>(exact_local_m) + 1);
 
-    graph_.hyperedge_range_offsets.reserve(static_cast<std::size_t>(exact_local_m) + 1);
+    hypergraph_.hyperedge_range_offsets.reserve(static_cast<std::size_t>(exact_local_m) + 1);
 
     for (SInt i = local_chunk_start_; i < local_chunk_end_; ++i) {
         num_nodes_ += std::get<0>(chunks_[i]);
@@ -870,17 +870,11 @@ void Hyper_Hyperbolic<Double>::EndHyperedge() {
 
 template <typename Double>
 void Hyper_Hyperbolic<Double>::ObserveHyperedgeAndMaybeReserve(std::size_t pins, std::size_t ranges) {
-    const std::size_t needed_pins = graph_.hyperedge_pins.size() + pins;
-    if (needed_pins > graph_.hyperedge_pins.capacity()) {
-        const std::size_t slack = std::min<std::size_t>(needed_pins / 8, 1'000'000);
-        graph_.hyperedge_pins.reserve(needed_pins + slack);
-    }
+    const std::size_t needed_pins = hypergraph_.hyperedge_pins.size() + pins;
+    ReserveForAppend(hypergraph_.hyperedge_pins, needed_pins);
 
-    const std::size_t needed_ranges = graph_.hyperedge_ranges.size() + ranges;
-    if (needed_ranges > graph_.hyperedge_ranges.capacity()) {
-        const std::size_t slack = std::min<std::size_t>(needed_ranges / 8, 100'000);
-        graph_.hyperedge_ranges.reserve(needed_ranges + slack);
-    }
+    const std::size_t needed_ranges = hypergraph_.hyperedge_ranges.size() + ranges;
+    ReserveForAppend(hypergraph_.hyperedge_ranges, needed_ranges);
 }
 
 template <typename Double>
@@ -893,19 +887,19 @@ void kagen::Hyper_Hyperbolic<Double>::PushHyperedgeCompressed(
         std::max(local_memory_stats_.max_ranges_per_hyperedge, static_cast<SInt>(ranges.size()));
 
     ObserveHyperedgeAndMaybeReserve(pins.size(), ranges.size());
-    if (graph_.hyperedge_offsets.empty()) {
-        graph_.hyperedge_offsets.push_back(0);
+    if (hypergraph_.hyperedge_offsets.empty()) {
+        hypergraph_.hyperedge_offsets.push_back(0);
     }
 
-    if (graph_.hyperedge_range_offsets.empty()) {
-        graph_.hyperedge_range_offsets.push_back(0);
+    if (hypergraph_.hyperedge_range_offsets.empty()) {
+        hypergraph_.hyperedge_range_offsets.push_back(0);
     }
 
-    graph_.hyperedge_pins.insert(graph_.hyperedge_pins.end(), pins.begin(), pins.end());
-    graph_.hyperedge_offsets.push_back(graph_.hyperedge_pins.size());
+    hypergraph_.hyperedge_pins.insert(hypergraph_.hyperedge_pins.end(), pins.begin(), pins.end());
+    hypergraph_.hyperedge_offsets.push_back(hypergraph_.hyperedge_pins.size());
 
-    graph_.hyperedge_ranges.insert(graph_.hyperedge_ranges.end(), ranges.begin(), ranges.end());
-    graph_.hyperedge_range_offsets.push_back(graph_.hyperedge_ranges.size());
+    hypergraph_.hyperedge_ranges.insert(hypergraph_.hyperedge_ranges.end(), ranges.begin(), ranges.end());
+    hypergraph_.hyperedge_range_offsets.push_back(hypergraph_.hyperedge_ranges.size());
 }
 
 template <typename Double>

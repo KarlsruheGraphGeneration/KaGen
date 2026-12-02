@@ -120,7 +120,7 @@ void RGG2D::GenerateGridEdges(
 }
 
 void RGG2D::GenerateEdgeList() {
-    GenerateGeometry();
+    GenerateGeometry(graph_.vertex_range, graph_.coordinates);
 }
 
 } // namespace kagen

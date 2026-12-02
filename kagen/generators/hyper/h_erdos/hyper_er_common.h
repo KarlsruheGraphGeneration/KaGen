@@ -2,6 +2,7 @@
 
 #include "kagen/generators/generator.h"
 #include "kagen/hypergraph/debug_logger_erdos.h"
+#include "kagen/hypergraph/hypergraph_utils.h"
 #include "kagen/kagen.h"
 #include "kagen/sampling/hash.hpp"
 #include "kagen/tools/mersenne.h"
@@ -2397,7 +2398,7 @@ class ExactFixedCountHyperedgeGenerator {
 public:
     ExactFixedCountHyperedgeGenerator(
         const PGeneratorConfig& config, SInt partition_id, SInt num_partitions, RNGWrapper<>& rng, Mersenne& mersenne,
-        Graph& graph, HypergraphMemoryStats& memory_stats, FloydScratchSet& floyd_scratch,
+        Hypergraph& graph, HypergraphMemoryStats& memory_stats, FloydScratchSet& floyd_scratch,
         ErdosHypergraphDebugLogger* debug_logger, SInt* next_debug_hyperedge_id
 #ifdef KAGEN_ENABLE_HYPER_INSTRUMENTATION
         ,
@@ -2440,7 +2441,7 @@ private:
 
     RNGWrapper<>&               rng_;
     Mersenne&                   mersenne_;
-    Graph&                      graph_;
+    Hypergraph&                      graph_;
     HypergraphMemoryStats&      memory_stats_;
     FloydScratchSet&            floyd_scratch_;
     ErdosHypergraphDebugLogger* debug_logger_            = nullptr;
@@ -2451,17 +2452,14 @@ private:
     std::size_t log_binom_cache_reserve_hint_ = 4096;
 };
 
-inline void ObservePinsAndMaybeReserve(Graph& graph, HypergraphMemoryStats& stats, const std::size_t pins) {
+inline void ObservePinsAndMaybeReserve(Hypergraph& graph, HypergraphMemoryStats& stats, const std::size_t pins) {
     stats.max_pins_per_hyperedge = std::max(stats.max_pins_per_hyperedge, static_cast<SInt>(pins));
 
     const std::size_t needed_pins = graph.hyperedge_pins.size() + pins;
-    if (needed_pins > graph.hyperedge_pins.capacity()) {
-        const std::size_t slack = std::min<std::size_t>(needed_pins / 8, 1'000'000);
-        graph.hyperedge_pins.reserve(needed_pins + slack);
-    }
+    ReserveForAppend(graph.hyperedge_pins, needed_pins);
 }
 
-inline void PushUncompressedHyperedge(Graph& graph, HypergraphMemoryStats& stats, const std::vector<SInt>& pins) {
+inline void PushUncompressedHyperedge(Hypergraph& graph, HypergraphMemoryStats& stats, const std::vector<SInt>& pins) {
     ObservePinsAndMaybeReserve(graph, stats, pins.size());
 
     if (graph.hyperedge_offsets.empty()) {
@@ -2497,7 +2495,7 @@ class UncompressedHyperedgeBuilder {
 public:
     void Begin();
     void AddPin(SInt pin);
-    void Commit(Graph& graph, HypergraphMemoryStats& stats);
+    void Commit(Hypergraph& graph, HypergraphMemoryStats& stats);
     void Abort();
 
 private:

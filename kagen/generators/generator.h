@@ -22,9 +22,15 @@ public:
 
     Generator* Finalize(MPI_Comm comm);
 
-    SInt GetNumberOfEdges() const;
+    virtual SInt GetNumberOfEdges() const;
 
+    //! The generated graph; throws for hypergraph generators (use TakeInstance()).
     Graph Take();
+
+    //! The generated graph or hypergraph.
+    virtual GeneratedInstance TakeInstance();
+
+    virtual bool IsHypergraph() const { return false; }
 
     virtual void PermuteVertices(const PGeneratorConfig& config, MPI_Comm comm);
 
@@ -69,16 +75,6 @@ protected:
         graph_.vertex_range = std::make_pair(first_vertex, first_invalid_vertex);
     }
 
-    inline void PushHyperedge(const std::vector<SInt>& pins) {
-        if (graph_.hyperedge_offsets.empty()) {
-            graph_.hyperedge_offsets.push_back(0);
-        }
-
-        graph_.hyperedge_pins.insert(graph_.hyperedge_pins.end(), pins.begin(), pins.end());
-
-        graph_.hyperedge_offsets.push_back(static_cast<SInt>(graph_.hyperedge_pins.size()));
-    }
-
     void FilterDuplicateEdges();
 
     GraphRepresentation desired_representation_;
@@ -86,7 +82,31 @@ protected:
     Edgelist            nonlocal_edges_;
 
 private:
-    void Reset();
+    virtual void Reset();
+};
+
+// Native incidence generators own a Hypergraph throughout generation.
+class HypergraphGenerator : public virtual Generator {
+public:
+    GeneratedInstance TakeInstance() final;
+    bool IsHypergraph() const final { return true; }
+    SInt GetNumberOfEdges() const final;
+
+protected:
+    void GenerateEdgeList() final;
+
+    void SetVertexRange(SInt first, SInt end) {
+        hypergraph_.vertex_range = {first, end};
+    }
+
+    void PushCoordinate(HPFloat x, HPFloat y) {
+        hypergraph_.coordinates.first.emplace_back(x, y);
+    }
+
+    Hypergraph hypergraph_;
+
+private:
+    void Reset() final;
 };
 
 class ConfigurationError : public std::exception {
@@ -120,6 +140,10 @@ public:
     virtual PGeneratorConfig NormalizeParameters(PGeneratorConfig config, PEID rank, PEID size, bool output) const;
 
     virtual std::unique_ptr<Generator> Create(const PGeneratorConfig& config, PEID rank, PEID size) const = 0;
+    virtual std::unique_ptr<Generator>
+    CreateCollectively(const PGeneratorConfig& config, PEID rank, PEID size, MPI_Comm) const {
+        return Create(config, rank, size);
+    }
 
 protected:
     void EnsureSquarePowerOfTwoChunkSize(PGeneratorConfig& config, PEID size, bool output) const;

@@ -195,7 +195,7 @@ struct PyKaGen {
 
     PyGraph generate_from_option_string(const std::string& options) {
         py::gil_scoped_release release;
-        return PyGraph(gen.GenerateFromOptionString(options));
+        return PyGraph(gen.GenerateGraphFromOptionString(options));
     }
 
     PyGraph generate_directed_gnm(uint64_t n, uint64_t m, bool self_loops) {

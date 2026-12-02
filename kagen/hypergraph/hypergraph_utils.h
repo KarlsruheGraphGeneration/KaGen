@@ -5,26 +5,19 @@
 #include "kagen/tools/mersenne.h"
 #include "kagen/tools/rng_wrapper.h"
 
+#include <algorithm>
+#include <cstddef>
+#include <vector>
+
 namespace kagen {
-inline bool IsHypergraph(const Graph& graph) {
-    return !graph.hyperedge_offsets.empty() || !graph.hyperedge_pins.empty();
-}
-
-inline SInt NumberOfLocalHyperedges(Graph& graph) {
-    if (!graph.hyperedge_offsets.empty()) {
-        return static_cast<SInt>(graph.hyperedge_offsets.size() - 1);
+//! Ensure room for `needed` elements with geometric growth, so repeated appends stay amortized O(1).
+template <typename T>
+void ReserveForAppend(std::vector<T>& vector, const std::size_t needed) {
+    if (needed > vector.capacity()) {
+        vector.reserve(std::max(needed, vector.capacity() + vector.capacity() / 2));
     }
-
-    if (!graph.hyperedge_range_offsets.empty()) {
-        return static_cast<SInt>(graph.hyperedge_range_offsets.size() - 1);
-    }
-
-    return 0;
 }
 
-inline SInt NumberOfLocalPins(const Graph& graph) {
-    return static_cast<SInt>(graph.hyperedge_pins.size());
-}
 /**
  * Checks ```random_radius`` flag of @link PGeneratorConfig
  */

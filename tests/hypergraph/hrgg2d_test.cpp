@@ -15,7 +15,7 @@ using namespace kagen;
 
 namespace {
 
-Graph GenerateHRGG2D(PGeneratorConfig config) {
+Hypergraph GenerateHRGG2D(PGeneratorConfig config) {
     HyperRGG2DFactory factory;
 
     PEID rank;
@@ -32,7 +32,7 @@ Graph GenerateHRGG2D(PGeneratorConfig config) {
 
     generator->Finalize(MPI_COMM_WORLD);
 
-    return generator->Take();
+    return std::get<Hypergraph>(generator->TakeInstance());
 }
 
 bool IsRoot() {
@@ -95,7 +95,7 @@ void ExpectValidHypergraph(const kagen::testing::ExpandedHypergraph& hypergraph,
 }
 
 kagen::testing::ExpandedHypergraph GenerateAndGather(PGeneratorConfig config) {
-    const Graph local_graph = GenerateHRGG2D(std::move(config));
+    const Hypergraph local_graph = GenerateHRGG2D(std::move(config));
 
     return kagen::testing::GatherHypergraph(local_graph);
 }

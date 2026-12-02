@@ -6,16 +6,22 @@
 #include "kagen/tools/random_permutation.h"
 #include "kagen/tools/rng_wrapper.h"
 
+#include <optional>
+
 namespace kagen {
 class HyperCIGAMFactory : public GeneratorFactory {
 public:
+    PGeneratorConfig NormalizeParameters(PGeneratorConfig config, PEID rank, PEID size, bool output) const override;
     std::unique_ptr<Generator> Create(const PGeneratorConfig& config, PEID rank, PEID size) const override;
+    std::unique_ptr<Generator>
+    CreateCollectively(const PGeneratorConfig& config, PEID rank, PEID size, MPI_Comm comm) const override;
 };
 
 template <typename BigInt>
-class HyperCIGAM : public virtual Generator, private CSROnlyGenerator {
+class HyperCIGAM : public HypergraphGenerator {
 public:
-    HyperCIGAM(const PGeneratorConfig& config, PEID rank, PEID size);
+    //! Edge budgets normalize over all ranks and therefore need `comm` whenever `size > 1`.
+    HyperCIGAM(const PGeneratorConfig& config, PEID rank, PEID size, std::optional<MPI_Comm> comm = std::nullopt);
 
 protected:
     void GenerateCSR() final;
@@ -99,6 +105,7 @@ private:
     PGeneratorConfig                                   config_;
     PEID                                               rank_;
     PEID                                               size_;
+    std::optional<MPI_Comm>                            comm_;
     SInt                                               rank_block_size_;
     SortedUniformOrderStatistics                       rank_order_statistics_;
     std::vector<SInt>                                  layer_begin_;

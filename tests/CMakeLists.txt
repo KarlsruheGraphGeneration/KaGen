@@ -96,6 +96,30 @@ kagen_add_test(test_rmat_distribution
         CORES 1 2 4)
 
 # Hypergraph Generator
+kagen_add_test(test_option_string_result
+    FILES hypergraph/option_string_result_test.cpp
+    CORES 1 2)
+
+kagen_add_test(test_hypergraph_statistics
+    FILES hypergraph/statistics_test.cpp
+    CORES 1 2 3 4)
+
+kagen_add_test(test_hmetis_reader_writer
+    FILES file/hmetis_reader_writer_test.cpp
+    CORES 1 2 3 4)
+
+kagen_add_test(test_io_compatibility
+    FILES file/io_compatibility_test.cpp
+    CORES 1 2 3 4)
+
+kagen_add_test(test_hypergraph_options
+    FILES hypergraph/option_string_test.cpp
+    CORES 1 2 3 4)
+
+kagen_add_test(test_hypergraph_validator
+    FILES hypergraph/validator_test.cpp
+    CORES 1 2 3 4)
+
 kagen_add_test(test_hgnm
     FILES hypergraph/hgnm_test.cpp
     CORES 1 2 3 4)

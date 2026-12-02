@@ -12,4 +12,8 @@ bool ValidateGraph(
 
 bool ValidateGraphInplace(
     Graph& graph, bool allow_self_loops, bool allow_directed_graphs, bool allow_multi_edges, MPI_Comm comm);
+
+// Collective, non-mutating validation, including exact distributed duplicate checks.
+// Compressed pin ranges are never expanded.
+bool ValidateHypergraph(const Hypergraph& graph, bool allow_multi_edges, MPI_Comm comm);
 } // namespace kagen

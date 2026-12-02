@@ -29,7 +29,7 @@ static Graph GenerateRMATWithDistribution(const std::string& distribution, SInt 
     generator.UseEdgeListRepresentation();
     std::string options = "rmat;n=" + std::to_string(n) + ";m=" + std::to_string(m) + ";seed=" + std::to_string(seed)
                           + ";distribution=" + distribution;
-    return generator.GenerateFromOptionString(options);
+    return generator.GenerateGraphFromOptionString(options);
 }
 
 // ---- Parameterized tests over distribution and edge density -----------------
