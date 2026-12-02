@@ -29,7 +29,7 @@ Hypergraph GenerateCIGAM(PGeneratorConfig config, MPI_Comm comm = MPI_COMM_WORLD
     auto generator = factory.CreateCollectively(config, rank, size, comm);
     generator->Generate(GraphRepresentation::CSR);
     generator->Finalize(comm);
-    return std::get<Hypergraph>(generator->Take());
+    return std::get<Hypergraph>(generator->TakeInstance());
 }
 
 bool IsRoot() {

@@ -163,7 +163,7 @@ GeneratedInstance GenerateInMemory(
         generator->PermuteVertices(config, comm);
     }
 
-    auto instance         = generator->Take();
+    auto instance         = generator->TakeInstance();
     long max_peak_rss_kib = 0;
     long sum_peak_rss_kib = 0;
 

@@ -120,8 +120,6 @@ public:
 
     virtual ~GraphWriter() = default;
 
-    virtual void Prepare(MPI_Comm) {}
-
     // Note: may not  assume that previous passes were called on the same GraphWriter object
     /*!
      * Write the graph to the given file. This can happen interleaved with the output from other PEs by calling this

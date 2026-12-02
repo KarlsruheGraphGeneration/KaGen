@@ -33,7 +33,7 @@ Hypergraph GenerateHGNM(PGeneratorConfig config) {
 
     generator->Finalize(MPI_COMM_WORLD);
 
-    return std::get<Hypergraph>(generator->Take());
+    return std::get<Hypergraph>(generator->TakeInstance());
 }
 
 bool IsRoot() {

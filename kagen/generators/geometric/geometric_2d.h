@@ -280,7 +280,7 @@ protected:
         std::get<3>(cell) = true;
     }
 
-    void CollectCoordinates(Coordinates& coordinates) {
+    inline void CollectCoordinates(Coordinates& coordinates) {
         for (SInt chunk_id = local_chunk_start_; chunk_id < local_chunk_end_; chunk_id++) {
             for (SInt i = 0; i < cells_per_chunk_; ++i) {
                 auto& cell_vertices = vertices_[ComputeGlobalCellId(chunk_id, i)];

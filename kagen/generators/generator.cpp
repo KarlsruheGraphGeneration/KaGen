@@ -18,6 +18,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <stdexcept>
 
 #ifdef KAGEN_XXHASH_FOUND
     #include "kagen/tools/random_permutation.h"
@@ -426,11 +427,18 @@ SInt Generator::GetNumberOfEdges() const {
     return SInt{0};
 }
 
-GeneratedInstance Generator::Take() {
+Graph Generator::Take() {
+    if (IsHypergraph()) {
+        throw std::logic_error("Take() returns graphs only; use TakeInstance() for hypergraph generators");
+    }
     return std::move(graph_);
 }
 
-GeneratedInstance HypergraphGenerator::Take() {
+GeneratedInstance Generator::TakeInstance() {
+    return Take();
+}
+
+GeneratedInstance HypergraphGenerator::TakeInstance() {
     return std::move(hypergraph_);
 }
 

@@ -65,7 +65,7 @@ Hypergraph GenerateHyperbolic(PGeneratorConfig config) {
 
     generator->Finalize(MPI_COMM_WORLD);
 
-    return std::get<Hypergraph>(generator->Take());
+    return std::get<Hypergraph>(generator->TakeInstance());
 }
 
 ExpandedHypergraph GenerateAndGather(PGeneratorConfig config) {

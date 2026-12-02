@@ -8,9 +8,6 @@ PGeneratorConfig
 FileGraphFactory::NormalizeParameters(PGeneratorConfig config, PEID rank, PEID size, bool output) const {
     config               = GeneratorFactory::NormalizeParameters(std::move(config), rank, size, output);
     config.is_hypergraph = ProbeInput(config.input_graph, config.is_hypergraph, rank, size);
-    if (config.is_hypergraph && config.skip_postprocessing) {
-        throw ConfigurationError("hypergraph file input requires finalization; do not skip postprocessing");
-    }
     return config;
 }
 

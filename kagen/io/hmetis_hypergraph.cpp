@@ -5,6 +5,7 @@
 #include "kagen/tools/hash_map.h"
 #include "kagen/tools/utils.h"
 
+#include <algorithm>
 #include <charconv>
 #include <iostream>
 #include <numeric>
@@ -52,10 +53,19 @@ Integer ScanInteger(std::string_view& line) {
     return value;
 }
 
+// hMetis weights are positive; zero is accepted, negative weights are rejected.
+SSInt ScanWeightValue(std::string_view& line) {
+    const auto weight = ScanInteger<SSInt>(line);
+    if (weight < 0) {
+        throw IOError("negative weight in hMetis input");
+    }
+    return weight;
+}
+
 template <typename Pin>
 SSInt ScanEdge(std::string_view line, const SInt n, const bool weighted, Pin visit) {
     line              = Content(line);
-    const auto weight = weighted ? ScanInteger<SSInt>(line) : 0;
+    const auto weight = weighted ? ScanWeightValue(line) : 0;
     while (!line.empty()) {
         const auto pin = ScanInteger<SInt>(line);
         if (pin == 0 || pin > n) {
@@ -67,7 +77,7 @@ SSInt ScanEdge(std::string_view line, const SInt n, const bool weighted, Pin vis
 }
 
 SSInt ScanWeight(std::string_view line) {
-    const auto weight = ScanInteger<SSInt>(line);
+    const auto weight = ScanWeightValue(line);
     if (!line.empty()) {
         throw IOError("hMetis requires one weight per vertex line");
     }
@@ -442,6 +452,11 @@ HmetisHypergraphWriter::HmetisHypergraphWriter(
     if ((info_.has_edge_weights && hypergraph_.hyperedge_weights.size() != m)
         || (info_.has_vertex_weights && hypergraph_.vertex_weights.size() != hypergraph_.NumberOfLocalVertices())) {
         throw IOError("missing or inconsistent hMetis weights");
+    }
+    const auto negative = [](const SSInt weight) { return weight < 0; };
+    if (std::any_of(hypergraph_.hyperedge_weights.begin(), hypergraph_.hyperedge_weights.end(), negative)
+        || std::any_of(hypergraph_.vertex_weights.begin(), hypergraph_.vertex_weights.end(), negative)) {
+        throw IOError("hMetis cannot write negative weights");
     }
     for (const auto pin: hypergraph_.hyperedge_pins) {
         if (pin >= info_.global_n)

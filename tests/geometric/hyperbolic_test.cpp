@@ -48,7 +48,7 @@ void test_configuration(const SInt n, const double avg_degree, const double plex
     auto generator = factory.Create(config, rank, size);
     generator->Generate(GraphRepresentation::EDGE_LIST);
     generator->Finalize(MPI_COMM_WORLD);
-    const auto local_graph = std::get<Graph>(generator->Take());
+    const auto local_graph = generator->Take();
 
     validate_graph(local_graph, config);
 }

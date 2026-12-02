@@ -215,9 +215,6 @@ If you want each PE to write its edges to a seperate file, use the `--distribute
 
 ## Using the KaGen Library
 
-The five hypergraph generators also support the option-string interface. See
-[hypergraph options and validation](docs/hypergraphs.md) for parameters, examples and limitations.
-
 The KaGen library is located at `build/library/libkagen.a` (use `-DBUILD_SHARED_LIBS=On` to build a shared library instead) and can be used in C++ and C projects.
 If you are using CMake, you can use KaGen by adding this repository as a Git submodule to your project and including it in your CMake configuration:
 

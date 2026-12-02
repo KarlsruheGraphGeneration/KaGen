@@ -171,7 +171,7 @@ private:
     }
 
     static std::size_t FileSize(const int fd) {
-        struct stat file_info{};
+        struct stat file_info {};
         fstat(fd, &file_info);
         return static_cast<std::size_t>(file_info.st_size);
     }

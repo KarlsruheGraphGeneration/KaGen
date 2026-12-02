@@ -142,7 +142,7 @@ TEST(KARGB, generates_graph_on_one_PE) {
     config         = factory.NormalizeParameters(config, 0, 1, false);
     auto generator = factory.Create(config, 0, 1);
     generator->Generate(GraphRepresentation::EDGE_LIST);
-    const auto result = std::get<Graph>(generator->Take());
+    const auto result = generator->Take();
 
     // Vertices: 16x16 image -> 256
     ASSERT_EQ(result.vertex_range.second - result.vertex_range.first, 16 * 16);

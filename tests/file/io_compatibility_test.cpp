@@ -3,6 +3,7 @@
 #include "kagen/io.h"
 #include "kagen/io/edgelist.h"
 #include "kagen/io/hmetis_hypergraph.h"
+#include "kagen/streaming_facade.h"
 
 #include <gtest/gtest.h>
 #include <mpi.h>
@@ -133,10 +134,21 @@ TEST(IOCompatibility, RecognizesRangeOnlyHypergraphs) {
     EXPECT_THROW(GetGraphFormatFactory(FileFormat::EDGE_LIST)->CreateHypergraphWriter({}, graph, {}, 0, 1), IOError);
 }
 
+TEST(IOCompatibility, StreamingRejectsHypergraphGenerators) {
+    for (const auto* options: {"h_gnm;n=64;m=8", "h_gnp;n=64;p=0.01"}) {
+        try {
+            StreamingGenerator generator(options, 1, MPI_COMM_WORLD);
+            ADD_FAILURE() << options;
+        } catch (const ConfigurationError& error) {
+            EXPECT_NE(std::string(error.what()).find("streaming"), std::string::npos) << error.what();
+        }
+    }
+}
+
 TEST(IOCompatibility, ExplicitGraphOutputIsNotSilentlyReplacedByOptionParser) {
     PGeneratorConfig config;
     config.output_graph.formats_explicit = true;
-    config                               = CreateConfigFromString("hgnm;n=128;m=32", config);
+    config                               = CreateConfigFromString("h_gnm;n=128;m=32", config);
     EXPECT_EQ(config.output_graph.formats, std::vector<FileFormat>{FileFormat::EDGE_LIST});
     EXPECT_THROW(ValidateIOConfiguration(config, 0, 1), IOError);
 }

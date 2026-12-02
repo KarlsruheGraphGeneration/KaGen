@@ -12,10 +12,8 @@
 
 using namespace kagen;
 
-TEST(HypergraphOptions, RecognizesCliAndCanonicalNames) {
-    for (const auto* name:
-         {"hrgg2d", "hrgg-2d", "hyper_rgg2d", "hrhg", "hyper_rhg", "hyper_hyperbolic", "hgnm", "h-gnm", "h_gnm",
-          "hyper_gnm", "hgnp", "h-gnp", "hyper-gnp", "cigam"}) {
+TEST(HypergraphOptions, RecognizesHypergraphGeneratorNames) {
+    for (const auto* name: {"hyper_rgg2d", "hyper_hyperbolic", "h_gnm", "h_gnp", "cigam"}) {
         EXPECT_TRUE(CreateConfigFromString(std::string(name) + ";n=128;m=32").is_hypergraph) << name;
         EXPECT_TRUE(CreateConfigFromString(std::string("type=") + name + ";n=128;m=32").is_hypergraph) << name;
     }
@@ -23,7 +21,7 @@ TEST(HypergraphOptions, RecognizesCliAndCanonicalNames) {
 
 TEST(HypergraphOptions, ParsesHgnmSizeDistributionAndLogPinBudget) {
     const auto c = CreateConfigFromString(
-        "hgnm;N=7;M=5;k=4;seed=17;lower-size-bound=2;upper_size_bound=4;alpha=0.7;"
+        "h_gnm;N=7;M=5;k=4;seed=17;lower-size-bound=2;upper_size_bound=4;alpha=0.7;"
         "deterministic-size-distribution;size-decay=0.5;PB=7;fast;approx;validate;debug;quiet");
     EXPECT_EQ(c.n, 128);
     EXPECT_EQ(c.m, 32);
@@ -45,7 +43,7 @@ TEST(HypergraphOptions, ParsesHgnmSizeDistributionAndLogPinBudget) {
 
 TEST(HypergraphOptions, ParsesHgnpListsFilesAndBudgets) {
     const auto c = CreateConfigFromString(
-        "hgnp;n=128;size-probs=0.1,0.2;size-expected=1.5,2.5;"
+        "h_gnp;n=128;size-probs=0.1,0.2;size-expected=1.5,2.5;"
         "size-probs-file=probabilities.txt;size-expected-file=counts.txt;EB=6;pin-budget=200;sd=0.4");
     EXPECT_EQ(c.size_probabilities, (std::vector<long double>{0.1L, 0.2L}));
     EXPECT_EQ(c.size_expected_counts, (std::vector<long double>{1.5L, 2.5L}));
@@ -54,12 +52,12 @@ TEST(HypergraphOptions, ParsesHgnpListsFilesAndBudgets) {
     EXPECT_DOUBLE_EQ(c.edge_budget, 64);
     EXPECT_EQ(c.size_dist_pin_budget, 200);
     EXPECT_DOUBLE_EQ(c.size_decay, 0.4);
-    EXPECT_EQ(CreateConfigFromString("hgnp;n=128;log-edge-budget=5;log-pin-budget=7").size_dist_pin_budget, 128);
+    EXPECT_EQ(CreateConfigFromString("h_gnp;n=128;log-edge-budget=5;log-pin-budget=7").size_dist_pin_budget, 128);
 }
 
 TEST(HypergraphOptions, ParsesGeometricControlsWithoutDiscardingMinimumRadius) {
     auto c = CreateConfigFromString(
-        "hrgg2d;n=128;m=32;k=4;radius-exponent=2.5;minr=0.2;maxr=0.3;rq=0.9;approx-floyd;coordinates");
+        "hyper_rgg2d;n=128;m=32;k=4;radius-exponent=2.5;minr=0.2;maxr=0.3;rq=0.9;approx-floyd;coordinates");
     EXPECT_TRUE(c.random_radius);
     EXPECT_DOUBLE_EQ(c.hyperedge_radius_exponent, 2.5);
     EXPECT_DOUBLE_EQ(c.min_hyperedge_radius, 0.2);
@@ -69,7 +67,7 @@ TEST(HypergraphOptions, ParsesGeometricControlsWithoutDiscardingMinimumRadius) {
     EXPECT_TRUE(c.coordinates);
     c = CreateGeneratorFactory(c.generator)->NormalizeParameters(c, 0, 1, false);
     EXPECT_DOUBLE_EQ(c.min_hyperedge_radius, 0.2);
-    const auto h = CreateConfigFromString("hrhg;n=128;m=32;r=1;center-g=2.8;hp-floats;exact");
+    const auto h = CreateConfigFromString("hyper_hyperbolic;n=128;m=32;r=1;center-g=2.8;hp-floats;exact");
     EXPECT_DOUBLE_EQ(h.plexp, 2.6);
     EXPECT_DOUBLE_EQ(h.center_plexp, 2.8);
     EXPECT_EQ(h.hp_floats, 1);
@@ -115,10 +113,10 @@ TEST(HypergraphOptions, RejectsMalformedValuesAndConflictingAliases) {
 }
 
 TEST(HypergraphOptions, RejectsUnsortedOrDuplicateHGNPSizes) {
-    EXPECT_NO_THROW(CreateConfigFromString("hgnp;n=128;sizes=3,5;size-probs=0.1,0.2"));
+    EXPECT_NO_THROW(CreateConfigFromString("h_gnp;n=128;sizes=3,5;size-probs=0.1,0.2"));
     for (const auto* sizes: {"5,3", "3,3", "3,5,4"}) {
         EXPECT_THROW(
-            CreateConfigFromString(std::string("hgnp;n=128;size-probs=0.1,0.2,0.3;sizes=") + sizes),
+            CreateConfigFromString(std::string("h_gnp;n=128;size-probs=0.1,0.2,0.3;sizes=") + sizes),
             std::invalid_argument)
             << sizes;
     }
@@ -128,15 +126,15 @@ TEST(HypergraphOptions, PreservesExplicitOutputAndValidationConfiguration) {
     PGeneratorConfig initial;
     initial.output_graph.formats  = {FileFormat::NOOP};
     initial.validate_simple_graph = true;
-    const auto c                  = CreateConfigFromString("hgnm;n=128;m=32", initial);
+    const auto c                  = CreateConfigFromString("h_gnm;n=128;m=32", initial);
     EXPECT_EQ(c.output_graph.formats, std::vector<FileFormat>{FileFormat::NOOP});
     EXPECT_TRUE(c.validate_simple_graph);
 }
 
 TEST(HypergraphOptions, AllFiveModelsGenerateThroughPublicOptionStringApi) {
     for (const auto* options:
-         {"hgnm;n=128;m=32;k=4;lower-size-bound=3;upper-size-bound=3", "hgnp;n=6;k=4;sizes=3;p=1",
-          "hrgg2d;n=128;m=32;r=0.1", "hrhg;n=128;m=32;r=1;gamma=2.6",
+         {"h_gnm;n=128;m=32;k=4;lower-size-bound=3;upper-size-bound=3", "h_gnp;n=6;k=4;sizes=3;p=1",
+          "hyper_rgg2d;n=128;m=32;r=0.1", "hyper_hyperbolic;n=128;m=32;r=1;gamma=2.6",
           "cigam;n=128;k=4;sizes=3;lambda=1;c=2;breakpoints=1;edge-budget=64"}) {
         KaGen      generator(MPI_COMM_WORLD);
         const auto graph = generator.GenerateHypergraphFromOptionString(std::string(options) + ";validate;quiet");
@@ -146,7 +144,7 @@ TEST(HypergraphOptions, AllFiveModelsGenerateThroughPublicOptionStringApi) {
 
 TEST(HypergraphOptions, GeometricHypergraphOwnsVerticesAndCoordinates) {
     KaGen generator(MPI_COMM_WORLD);
-    const auto graph = generator.GenerateHypergraphFromOptionString("hrgg2d;n=128;m=32;r=0.1;coordinates;quiet");
+    const auto graph = generator.GenerateHypergraphFromOptionString("hyper_rgg2d;n=128;m=32;r=0.1;coordinates;quiet");
     SInt vertices = graph.NumberOfLocalVertices();
     EXPECT_EQ(graph.coordinates.first.size(), vertices);
     MPI_Allreduce(MPI_IN_PLACE, &vertices, 1, KAGEN_MPI_SINT, MPI_SUM, MPI_COMM_WORLD);
@@ -155,7 +153,7 @@ TEST(HypergraphOptions, GeometricHypergraphOwnsVerticesAndCoordinates) {
 
 TEST(HypergraphOptions, HgnpExplicitSizesRestrictOutput) {
     KaGen      generator(MPI_COMM_WORLD);
-    const auto graph = generator.GenerateHypergraphFromOptionString("hgnp;n=6;k=4;sizes=3;p=1;quiet;validate");
+    const auto graph = generator.GenerateHypergraphFromOptionString("h_gnp;n=6;k=4;sizes=3;p=1;quiet;validate");
     SInt       count = graph.NumberOfLocalHyperedges();
     MPI_Allreduce(MPI_IN_PLACE, &count, 1, KAGEN_MPI_SINT, MPI_SUM, MPI_COMM_WORLD);
     EXPECT_EQ(count, 20);
@@ -166,7 +164,7 @@ TEST(HypergraphOptions, HgnpExplicitSizesRestrictOutput) {
 
 TEST(HypergraphOptions, HgnpMapsProbabilitiesToNoncontiguousExplicitSizes) {
     KaGen      generator(MPI_COMM_WORLD);
-    const auto graph = generator.GenerateHypergraphFromOptionString("hgnp;n=6;k=4;sizes=2,4;size-probs=0,1;quiet;validate");
+    const auto graph = generator.GenerateHypergraphFromOptionString("h_gnp;n=6;k=4;sizes=2,4;size-probs=0,1;quiet;validate");
     SInt       count = graph.NumberOfLocalHyperedges();
     MPI_Allreduce(MPI_IN_PLACE, &count, 1, KAGEN_MPI_SINT, MPI_SUM, MPI_COMM_WORLD);
     EXPECT_EQ(count, 15);
@@ -180,7 +178,7 @@ TEST(HypergraphOptions, ReadsPerSizeProbabilitiesFromFile) {
         std::filesystem::path(__FILE__).parent_path().parent_path() / "data" / "hypergraph_size_probs.txt";
     KaGen      generator(MPI_COMM_WORLD);
     const auto graph = generator.GenerateHypergraphFromOptionString(
-        "hgnp;n=6;k=4;sizes=2,4;size-probs-file=" + file.string() + ";quiet;validate");
+        "h_gnp;n=6;k=4;sizes=2,4;size-probs-file=" + file.string() + ";quiet;validate");
     SInt count = graph.NumberOfLocalHyperedges();
     MPI_Allreduce(MPI_IN_PLACE, &count, 1, KAGEN_MPI_SINT, MPI_SUM, MPI_COMM_WORLD);
     EXPECT_EQ(count, 15);

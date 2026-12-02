@@ -281,8 +281,10 @@ GraphFragment ReadGraphFragment(
         }
     }
 
-    auto graph = reader.Read(from, to_node, to_edge, actual_representation);
-    return {std::move(graph), reader.Deficits()};
+    return {
+        reader.Read(from, to_node, to_edge, actual_representation),
+        reader.Deficits(),
+    };
 }
 
 Graph FinalizeGraphFragment(GraphFragment fragment, const bool output, MPI_Comm comm) {
@@ -319,8 +321,6 @@ Graph FinalizeGraphFragment(GraphFragment fragment, const bool output, MPI_Comm 
 void WriteGraph(GraphWriter& writer, const OutputGraphConfig& config, const bool output, MPI_Comm comm) {
     const PEID size = GetCommSize(comm);
     const PEID rank = GetCommRank(comm);
-
-    writer.Prepare(comm);
 
     const std::string filename = config.distributed ? config.filename + "." + std::to_string(rank) : config.filename;
 

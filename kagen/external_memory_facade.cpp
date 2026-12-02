@@ -4,7 +4,6 @@
 #include "kagen/definitions.h"
 #include "kagen/factories.h"
 #include "kagen/io.h"
-#include "kagen/io/hmetis.h"
 
 #include <cmath>
 #include <cstdio>
@@ -388,7 +387,7 @@ void RemoveHypergraphBufferFiles(
 
 GraphInfo DeduplicateEdges(
     GraphInfo info, PGeneratorConfig config, const Indices& my_indices, const std::vector<SInt>& vertex_distribution,
-    MPI_Comm comm, SInt* hmetis_records) {
+    MPI_Comm comm) {
     PEID rank, size;
     MPI_Comm_rank(comm, &rank);
     MPI_Comm_size(comm, &size);
@@ -413,9 +412,6 @@ GraphInfo DeduplicateEdges(
         Graph graph = SwapinGraphChunk(chunk, my_indices, vertex_distribution, nullptr, agg_out.get(), config, comm);
         info.local_n += graph.NumberOfLocalVertices();
         info.local_m += graph.NumberOfLocalEdges();
-        if (hmetis_records) {
-            *hmetis_records += CountHmetisGraphRecords(graph, false);
-        }
 
         if (output_info) {
             std::cout << "OK" << std::endl;
@@ -485,7 +481,7 @@ GenerateChunks(PGeneratorConfig config, const std::vector<SInt>& vertex_distribu
                       << "... / " << config.external.num_chunks << ") ... " << std::flush;
         }
 
-        auto instance = generator->Generate(GraphRepresentation::EDGE_LIST)->Take();
+        auto instance = generator->Generate(GraphRepresentation::EDGE_LIST)->TakeInstance();
 
         if (config.is_hypergraph) {
             const auto& graph = std::get<Hypergraph>(instance);
@@ -612,23 +608,9 @@ void GenerateExternalMemoryToDisk(PGeneratorConfig config, MPI_Comm comm) {
         my_indices = ReadMyIndices(rank, size, config);
     }
 
-    const auto& formats = config.output_graph.formats;
-    const bool count_hmetis = !config.is_hypergraph
-                              && std::find(formats.begin(), formats.end(), FileFormat::HMETIS) != formats.end();
-    const bool count_directed_hmetis = !config.is_hypergraph
-        && std::find(formats.begin(), formats.end(), FileFormat::HMETIS_DIRECTED) != formats.end();
-    SInt local_hmetis_records = 0;
-    if (!config.is_hypergraph && (config.external.fix_reverse_edges || config.external.fix_nonlocal_reverse_edges
-                                  || count_hmetis || count_directed_hmetis)) {
-        auto* hmetis_records = count_hmetis ? &local_hmetis_records : nullptr;
-        local_info = DeduplicateEdges(local_info, config, my_indices, vertex_distribution, comm, hmetis_records);
-        if (config.external.cache_aggregated_chunks) {
-            RemoveBufferFiles(rank, config, output_info);
-        }
-    }
-    SInt global_hmetis_records = 0;
-    if (count_hmetis) {
-        MPI_Allreduce(&local_hmetis_records, &global_hmetis_records, 1, KAGEN_MPI_SINT, MPI_SUM, comm);
+    if (!config.is_hypergraph && (config.external.fix_reverse_edges || config.external.fix_nonlocal_reverse_edges)) {
+        local_info = DeduplicateEdges(local_info, config, my_indices, vertex_distribution, comm);
+        RemoveBufferFiles(rank, config, output_info);
     }
 
     const GraphInfo global_info(local_info, comm);
@@ -701,9 +683,6 @@ void GenerateExternalMemoryToDisk(PGeneratorConfig config, MPI_Comm comm) {
                 }();
 
                 GraphInfo pass_info = global_info;
-                if (count_hmetis && format == FileFormat::HMETIS) {
-                    pass_info.global_m = global_hmetis_records;
-                }
                 std::visit(
                     [&](const auto& result) {
                         pass_info.local_n = result.NumberOfLocalVertices();

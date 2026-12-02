@@ -338,7 +338,7 @@ Hypergraph GenerateHypergraph(PGeneratorConfig config) {
     generator->Generate(GraphRepresentation::CSR);
     generator->Finalize(MPI_COMM_WORLD);
 
-    return std::get<Hypergraph>(generator->Take());
+    return std::get<Hypergraph>(generator->TakeInstance());
 }
 
 } // namespace kagen::testing

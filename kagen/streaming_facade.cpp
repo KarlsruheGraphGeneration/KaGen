@@ -29,6 +29,9 @@ StreamingGenerator::StreamingGenerator(const std::string& options, const PEID ch
     if (config_.generator == GeneratorType::RMAT || config_.generator == GeneratorType::KRONECKER) {
         throw ConfigurationError("generator type not supported in streaming mode");
     }
+    if (config_.is_hypergraph) {
+        throw ConfigurationError("hypergraphs are not supported in streaming mode");
+    }
 }
 
 VertexRange StreamingGenerator::EstimateVertexRange(PEID pe) const {
@@ -65,11 +68,11 @@ void StreamingGenerator::Initialize() {
         SInt max_local_edges    = 0; // Chunk-level max local edges
 
         for (PEID chunk = 0; chunk < streaming_chunks_per_pe_; ++chunk) {
-            auto generator = CreateGenerator(chunk);
+            auto generator = CreateGraphGenerator(chunk);
             generator->Generate(GraphRepresentation::EDGE_LIST);
 
             auto  nonlocal_edges = generator->TakeNonlocalEdges();
-            Graph graph          = std::get<Graph>(generator->Take());
+            Graph graph          = generator->Take();
 
             std::sort(nonlocal_edges.begin(), nonlocal_edges.end(), [](const auto& lhs, const auto& rhs) {
                 return lhs.first < rhs.first;
@@ -202,7 +205,7 @@ void StreamingGenerator::ExchangeNonlocalEdges() {
     }
 }
 
-std::unique_ptr<Generator> StreamingGenerator::CreateGenerator(const PEID chunk) {
+std::unique_ptr<Generator> StreamingGenerator::CreateGraphGenerator(const PEID chunk) {
     return factory_->Create(config_, streaming_chunks_per_pe_ * rank_ + chunk, streaming_chunks_per_pe_ * size_);
 }
 
@@ -214,7 +217,7 @@ StreamedGraph StreamingGenerator::Next() {
             .secondary_edges = {},
         };
     }
-    Graph graph = std::get<Graph>(CreateGenerator(next_streaming_chunk_)->Generate(GraphRepresentation::EDGE_LIST)->Take());
+    Graph graph = CreateGraphGenerator(next_streaming_chunk_)->Generate(GraphRepresentation::EDGE_LIST)->Take();
 
     my_vertex_ranges_[next_streaming_chunk_] = graph.vertex_range;
     // Some generators only report a meaningful vertex range if there is at least one vertex in the chunk.

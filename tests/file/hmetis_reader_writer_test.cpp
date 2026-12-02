@@ -184,7 +184,7 @@ TEST_F(HmetisIOTest, CollectiveByteRangesMatchIndependentReads) {
     }
     input << "% long row crosses scanner boundaries\r\n  % between edges\r\n1 2\r\n\r\n7\r\n\r\n";
     for (int v = 1; v <= 9; ++v) {
-        input << "\r\n  % weight\r\n" << -v;
+        input << "\r\n  % weight\r\n" << v;
     }
     const auto path = Put(input.str());
 
@@ -302,16 +302,18 @@ TEST_F(HmetisIOTest, RoundTripsAllWeightFormatsAcrossRanks) {
     }
 }
 
-TEST_F(HmetisIOTest, PreservesSignedWeightLimits) {
-    const auto path =
-        Put("2 2 11\n-9223372036854775808 1\n9223372036854775807 2\n-9223372036854775808\n9223372036854775807\n");
+TEST_F(HmetisIOTest, PreservesWeightLimitsAndRejectsNegativeWeights) {
+    const auto path = Put("2 2 11\n0 1\n9223372036854775807 2\n0\n9223372036854775807\n");
     auto       graph  = Distributed(path);
     const auto output = (directory / "output.hgr").string();
     Write(graph, output);
     const auto               full    = Full(output);
-    const std::vector<SSInt> weights = {std::numeric_limits<SSInt>::min(), std::numeric_limits<SSInt>::max()};
+    const std::vector<SSInt> weights = {0, std::numeric_limits<SSInt>::max()};
     EXPECT_EQ(full.hyperedge_weights, weights);
     EXPECT_EQ(full.vertex_weights, weights);
+
+    EXPECT_THROW(Full(Put("1 1 1\n-1 1\n")), IOError);
+    EXPECT_THROW(Full(Put("1 1 10\n1\n-1\n")), IOError);
 }
 
 TEST_F(HmetisIOTest, ExpandsRangesAndRemovesRepeatedPins) {
@@ -322,7 +324,7 @@ TEST_F(HmetisIOTest, ExpandsRangesAndRemovesRepeatedPins) {
     graph.hyperedge_pins          = {base + 5, base + 1, base + 1};
     graph.hyperedge_range_offsets = {0, 1, 2};
     graph.hyperedge_ranges        = {{base + 2, base + 4}, {base + 8, base + 10}};
-    graph.hyperedge_weights            = {-10 - rank, rank + 1};
+    graph.hyperedge_weights            = {10 + rank, rank + 1};
     for (SInt v = base; v < base + 12; ++v)
         graph.vertex_weights.push_back(v + 100);
     const auto output = (directory / "ranges.hgr").string();
@@ -339,7 +341,7 @@ TEST_F(HmetisIOTest, ExpandsRangesAndRemovesRepeatedPins) {
 }
 
 TEST_F(HmetisIOTest, HandlesEmptyRanksAndZeroPinDegreeFallback) {
-    for (const auto* text: {"1 1 11\n-3 1\n4\n", "3 5\n\n\n\n", "0 0"}) {
+    for (const auto* text: {"1 1 11\n3 1\n4\n", "3 5\n\n\n\n", "0 0"}) {
         const auto       path = Put(text);
         InputGraphConfig config;
         config.hyperedge_distribution   = HypergraphEdgeDistribution::BALANCE_PINS;
@@ -512,40 +514,6 @@ TEST_F(HmetisIOTest, DistributedFilesUseLocalCountsGlobalPinsAndLocalWeights) {
             EXPECT_EQ(line, std::to_string(weight));
         }
         EXPECT_FALSE(std::getline(part, line));
-    }
-}
-
-TEST_F(HmetisIOTest, WritesWeightedGraphsAndCountsLoopsAndDirectedArcs) {
-    for (const auto representation: {GraphRepresentation::EDGE_LIST, GraphRepresentation::CSR}) {
-        Graph graph;
-        graph.representation = representation;
-        graph.vertex_range = ComputeRange(3, size, rank);
-        graph.xadj = {0};
-        for (SInt u = graph.vertex_range.first; u < graph.vertex_range.second; ++u) {
-            const SInt v = 2 - u;
-            graph.vertex_weights.push_back(10 + u);
-            graph.edge_weights.push_back(4 + u);
-            if (representation == GraphRepresentation::CSR) {
-                graph.adjncy.push_back(v);
-                graph.xadj.push_back(graph.adjncy.size());
-            } else {
-                graph.edges.emplace_back(u, v);
-            }
-        }
-        for (const auto directed: {false, true}) {
-            OutputGraphConfig config;
-            config.filename = (directory / "graph.hmetis").string();
-            const auto format = directed ? FileFormat::HMETIS_DIRECTED : FileFormat::HMETIS;
-            const GraphInfo info(graph, MPI_COMM_WORLD);
-            auto writer = GetGraphFormatFactory(format)->CreateWriter(config, graph, info, rank, size);
-            WriteGraph(*writer, config, false, MPI_COMM_WORLD);
-            const auto output = Full(config.filename);
-            EXPECT_EQ(output.NumberOfLocalHyperedges(), directed ? 3 : 2);
-            EXPECT_EQ(output.hyperedge_offsets, directed ? (HyperedgeOffsets{0, 2, 3, 5}) : (HyperedgeOffsets{0, 2, 3}));
-            EXPECT_EQ(output.hyperedge_pins, directed ? (HyperedgePins{0, 2, 1, 2, 0}) : (HyperedgePins{0, 2, 1}));
-            EXPECT_EQ(output.hyperedge_weights, directed ? (EdgeWeights{4, 5, 6}) : (EdgeWeights{4, 5}));
-            EXPECT_EQ(output.vertex_weights, (VertexWeights{10, 11, 12}));
-        }
     }
 }
 

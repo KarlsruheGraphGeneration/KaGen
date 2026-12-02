@@ -60,21 +60,13 @@ public:
             ForceFlush();
         }
 
-        using Unsigned = std::make_unsigned_t<decltype(+value)>;
-        Unsigned magnitude = static_cast<Unsigned>(value);
-        if constexpr (std::is_signed_v<Int>) {
-            if (value < 0) {
-                WriteChar('-');
-                magnitude = Unsigned{0} - magnitude;
-            }
-        }
-        char rev_buffer[80];
+        static char rev_buffer[80];
 
         int pos = 0;
         do {
-            rev_buffer[pos++] = magnitude % 10;
-            magnitude /= 10;
-        } while (magnitude > 0);
+            rev_buffer[pos++] = value % 10;
+            value /= 10;
+        } while (value > 0);
 
         while (pos > 0) {
             *(buffer_pos_++) = '0' + rev_buffer[--pos];

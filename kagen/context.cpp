@@ -105,7 +105,7 @@ std::ostream& printHRHGData(std::ostream& out, const PGeneratorConfig& config) {
         out << "yes";
     }
     out << "\n";
-
+    
     out << "  Hypergraph:                         yes\n";
     out << "  Partial cell mode:                  ";
     switch (config.partial_cell_mode) {
@@ -151,17 +151,13 @@ std::ostream& printHGNMData(std::ostream& out, const PGeneratorConfig& config) {
 
 std::ostream& printHGNPData(std::ostream& out, const PGeneratorConfig& config) {
     out << "  Number of vertices:                 " << config.n << "\n";
-    out << "  Min/Max Hyperedge sizes:            " << config.size_dist_lower_bound << '/'
-        << config.size_dist_upper_bound << "\n";
+    out << "  Min/Max Hyperedge sizes:            " << config.size_dist_lower_bound << '/' << config.size_dist_upper_bound << "\n";
     return out;
 }
 
 std::ostream& printCIGAMData(std::ostream& out, const PGeneratorConfig& config) {
     out << "  Number of vertices:                 " << config.n << "\n";
-    out << "  Number of sizes:                    "
-        << (config.cigam_sizes.size() != 0 ? config.cigam_sizes.size()
-                                           : config.size_dist_upper_bound - config.size_dist_lower_bound)
-        << "\n";
+    out << "  Number of sizes:                    " << (config.cigam_sizes.size() !=0 ? config.cigam_sizes.size(): config.size_dist_upper_bound-config.size_dist_lower_bound) << "\n";
     out << "  Number of breakpoints:              " << config.cigam_breakpoints.size() << "\n";
     out << "  Lambda:                             " << config.cigam_lambda << "\n";
     return out;
@@ -516,7 +512,9 @@ PGeneratorConfig CreateConfigFromString(const std::string& options_str, PGenerat
     config.seed        = get_sint_or_default("seed", config.seed);
     config.p           = get_hpfloat_or_default("prob", get_hpfloat_or_default("p"));
     config.r           = get_hpfloat_or_default("radius", get_hpfloat_or_default("r"));
-    config.plexp       = get_hpfloat_or_default("gamma", get_hpfloat_or_default("g", config.plexp));
+    // Graph generators keep their previous default of 0; hypergraph generators default to the base config.
+    config.plexp       = get_hpfloat_or_default(
+        "gamma", get_hpfloat_or_default("g", config.is_hypergraph ? config.plexp : 0.0));
     config.periodic    = get_bool_or_default("periodic");
     config.avg_degree  = get_hpfloat_or_default("avg_degree", get_hpfloat_or_default("d"));
     config.min_degree  = get_sint_or_default("min_degree", get_sint_or_default("d"));

@@ -24,7 +24,11 @@ public:
 
     virtual SInt GetNumberOfEdges() const;
 
-    virtual GeneratedInstance Take();
+    //! The generated graph; throws for hypergraph generators (use TakeInstance()).
+    Graph Take();
+
+    //! The generated graph or hypergraph.
+    virtual GeneratedInstance TakeInstance();
 
     virtual bool IsHypergraph() const { return false; }
 
@@ -84,7 +88,7 @@ private:
 // Native incidence generators own a Hypergraph throughout generation.
 class HypergraphGenerator : public virtual Generator {
 public:
-    GeneratedInstance Take() final;
+    GeneratedInstance TakeInstance() final;
     bool IsHypergraph() const final { return true; }
     SInt GetNumberOfEdges() const final;
 
@@ -97,16 +101,6 @@ protected:
 
     void PushCoordinate(HPFloat x, HPFloat y) {
         hypergraph_.coordinates.first.emplace_back(x, y);
-    }
-
-    inline void PushHyperedge(const std::vector<SInt>& pins) {
-        if (hypergraph_.hyperedge_offsets.empty()) {
-            hypergraph_.hyperedge_offsets.push_back(0);
-        }
-
-        hypergraph_.hyperedge_pins.insert(hypergraph_.hyperedge_pins.end(), pins.begin(), pins.end());
-
-        hypergraph_.hyperedge_offsets.push_back(static_cast<SInt>(hypergraph_.hyperedge_pins.size()));
     }
 
     Hypergraph hypergraph_;
