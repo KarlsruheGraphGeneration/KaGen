@@ -5,7 +5,9 @@
 
 #include <mpi.h>
 
+#include <algorithm>
 #include <cmath>
+#include <functional>
 #include <iomanip>
 #include <ios>
 #include <sstream>
@@ -718,6 +720,10 @@ PGeneratorConfig CreateConfigFromString(const std::string& options_str, PGenerat
         }
         if (type == GeneratorType::H_GNM && sizes)
             throw std::invalid_argument("hgnm uses size bounds rather than an explicit sizes list");
+        if (type == GeneratorType::H_GNP
+            && std::adjacent_find(config.cigam_sizes.begin(), config.cigam_sizes.end(), std::greater_equal<>{})
+                   != config.cigam_sizes.end())
+            throw std::invalid_argument("hgnp sizes must be strictly increasing and free of duplicates");
         if (options.count("hp_floats")) {
             config.hp_floats = parse_bool(options.at("hp_floats")) ? 1 : -1;
             option_keys.erase("hp_floats");

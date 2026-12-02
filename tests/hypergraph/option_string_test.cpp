@@ -114,6 +114,16 @@ TEST(HypergraphOptions, RejectsMalformedValuesAndConflictingAliases) {
     }
 }
 
+TEST(HypergraphOptions, RejectsUnsortedOrDuplicateHGNPSizes) {
+    EXPECT_NO_THROW(CreateConfigFromString("hgnp;n=128;sizes=3,5;size-probs=0.1,0.2"));
+    for (const auto* sizes: {"5,3", "3,3", "3,5,4"}) {
+        EXPECT_THROW(
+            CreateConfigFromString(std::string("hgnp;n=128;size-probs=0.1,0.2,0.3;sizes=") + sizes),
+            std::invalid_argument)
+            << sizes;
+    }
+}
+
 TEST(HypergraphOptions, PreservesExplicitOutputAndValidationConfiguration) {
     PGeneratorConfig initial;
     initial.output_graph.formats  = {FileFormat::NOOP};

@@ -270,6 +270,47 @@ TEST(HGNPTest, ExplicitProbabilitiesApplyToCorrespondingSizes) {
     }
 }
 
+TEST(HGNPTest, ExplicitSizesUseProbabilitiesInListedOrder) {
+    auto config               = BaseConfig();
+    config.n                  = 6;
+    config.cigam_sizes        = {2, 4};
+    config.size_probabilities = {1.0L, 0.0L};
+
+    const auto global_hypergraph = kagen::testing::GatherHypergraph(GenerateHGNP(config));
+    if (!IsRoot()) {
+        return;
+    }
+
+    const auto counts = CountHyperedgesBySize(global_hypergraph);
+    EXPECT_EQ(CountOfSize(counts, 2), BinomialCoefficient(6, 2));
+    EXPECT_EQ(CountOfSize(counts, 4), SInt{0});
+}
+
+TEST(HGNPTest, RejectsUnsortedExplicitSizes) {
+    auto config               = BaseConfig();
+    config.cigam_sizes        = {5, 3};
+    config.size_probabilities = {0.1L, 0.2L};
+    EXPECT_THROW(GenerateHGNP(config), ConfigurationError);
+}
+
+TEST(HGNPTest, RejectsDuplicateExplicitSizes) {
+    auto config               = BaseConfig();
+    config.cigam_sizes        = {3, 3};
+    config.size_probabilities = {0.1L, 0.2L};
+    EXPECT_THROW(GenerateHGNP(config), ConfigurationError);
+}
+
+TEST(HGNPTest, RejectsExplicitSizesWithMismatchedListsOrBudgets) {
+    auto config               = BaseConfig();
+    config.cigam_sizes        = {3, 5};
+    config.size_probabilities = {0.1L};
+    EXPECT_THROW(GenerateHGNP(config), ConfigurationError);
+
+    config.size_probabilities = {};
+    config.edge_budget        = 10.0;
+    EXPECT_THROW(GenerateHGNP(config), ConfigurationError);
+}
+
 //
 // Explicit expected-count mode
 //

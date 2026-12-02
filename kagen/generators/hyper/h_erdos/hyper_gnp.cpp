@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
 #include <limits>
 #include <memory>
 #include <sstream>
@@ -18,6 +19,34 @@
 #include <vector>
 
 namespace kagen {
+
+PGeneratorConfig
+HyperGNPFactory::NormalizeParameters(PGeneratorConfig config, PEID rank, PEID size, bool output) const {
+    config = GeneratorFactory::NormalizeParameters(std::move(config), rank, size, output);
+
+    const auto& sizes = config.cigam_sizes;
+    if (sizes.empty()) {
+        return config;
+    }
+    // Probabilities and expected counts are matched to sizes by position, so the sizes must already be strictly
+    // increasing: reordering or merging them would silently pair sizes with the wrong values.
+    if (std::adjacent_find(sizes.begin(), sizes.end(), std::greater_equal<>{}) != sizes.end()) {
+        throw ConfigurationError("HGNP explicit sizes must be strictly increasing and free of duplicates");
+    }
+    if (sizes.front() < 2 || sizes.back() > config.n) {
+        throw ConfigurationError("HGNP explicit sizes must be in [2, n]");
+    }
+    if (config.edge_budget > 0.0 || config.size_dist_pin_budget > 0) {
+        throw ConfigurationError("HGNP explicit sizes require probabilities or per-size expected counts, not budgets");
+    }
+    // Lists read from files are checked once they are loaded during generation.
+    if ((!config.size_probabilities.empty() && config.size_probabilities.size() != sizes.size())
+        || (!config.size_expected_counts.empty() && config.size_expected_counts.size() != sizes.size())) {
+        throw ConfigurationError(
+            "HGNP requires one probability/expected count per explicit size (in increasing size order)");
+    }
+    return config;
+}
 
 std::unique_ptr<Generator>
 HyperGNPFactory::Create(const PGeneratorConfig& config, const PEID rank, const PEID size) const {
@@ -50,12 +79,8 @@ HyperGNP<BigInt>::HyperGNP(const PGeneratorConfig& config, const PEID rank, cons
 template <typename BigInt>
 void HyperGNP<BigInt>::GenerateCSR() {
     if (!config_.cigam_sizes.empty()) {
-        auto& sizes = config_.cigam_sizes;
-        std::sort(sizes.begin(), sizes.end());
-        sizes.erase(std::unique(sizes.begin(), sizes.end()), sizes.end());
-        if (sizes.front() < 2 || sizes.back() > config_.n) {
-            throw ConfigurationError("HGNP explicit sizes must be in [2, n]");
-        }
+        // HyperGNPFactory::NormalizeParameters validated the sizes (strictly increasing, within [2, n]).
+        const auto& sizes             = config_.cigam_sizes;
         config_.size_dist_lower_bound = sizes.front();
         config_.size_dist_upper_bound = sizes.back();
     }
