@@ -444,12 +444,6 @@ void HyperGNP<BigInt>::FinalizeCSR([[maybe_unused]] MPI_Comm comm) {
 
     const bool has_cache_keys = cache_total_calls > 0 && cache_min_key != std::numeric_limits<SInt>::max();
 
-    const std::uint64_t candidate_distance_observations =
-        cache_candidate_calls >= cache_candidate_direct_evals
-            ? cache_candidate_calls - cache_candidate_direct_evals
-                  + (cache_candidate_direct_evals > 0 ? cache_candidate_direct_evals - 1 : 0)
-            : 0;
-
     std::cout << "\nHGNP work statistics:\n";
 
     std::cout << "  Active size/rank entries:       " << active_sizes << '\n';

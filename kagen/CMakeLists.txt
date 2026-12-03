@@ -47,13 +47,15 @@ option(
 
 add_library(KaGen ${KAGEN_SOURCE_FILES})
 
+# Definitions that change class layouts in headers must be PUBLIC, so that
+# consumers including those headers agree with the library on object layouts.
 target_compile_definitions(KaGen
     PRIVATE
-        $<$<BOOL:${KAGEN_ENABLE_HYPER_INSTRUMENTATION}>:KAGEN_ENABLE_HYPER_INSTRUMENTATION>
-        $<$<BOOL:${KAGEN_USE_LOGBINOM_CURSOR_CACHE}>:KAGEN_USE_LOGBINOM_CURSOR_CACHE>
         $<$<BOOL:${KAGEN_ENABLE_PEAK_RSS}>:KAGEN_ENABLE_PEAK_RSS>
 
     PUBLIC
+        $<$<BOOL:${KAGEN_ENABLE_HYPER_INSTRUMENTATION}>:KAGEN_ENABLE_HYPER_INSTRUMENTATION>
+        $<$<BOOL:${KAGEN_USE_LOGBINOM_CURSOR_CACHE}>:KAGEN_USE_LOGBINOM_CURSOR_CACHE>
         $<$<BOOL:${KAGEN_ENABLE_HIERARCHICAL_CELLS}>:KAGEN_ENABLE_HIERARCHICAL_CELLS>
 )
 target_compile_features(KaGen PRIVATE cxx_std_17)
