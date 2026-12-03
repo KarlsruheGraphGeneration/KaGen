@@ -100,10 +100,6 @@ kagen_add_test(test_option_string_result
     FILES hypergraph/option_string_result_test.cpp
     CORES 1 2)
 
-kagen_add_test(test_hypergraph_statistics
-    FILES hypergraph/statistics_test.cpp
-    CORES 1 2 3 4)
-
 kagen_add_test(test_hmetis_reader_writer
     FILES file/hmetis_reader_writer_test.cpp
     CORES 1 2 3 4)

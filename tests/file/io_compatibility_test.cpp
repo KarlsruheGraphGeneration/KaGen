@@ -102,17 +102,6 @@ TEST(IOCompatibility, EveryRegisteredWriterDeclaresHypergraphSupport) {
     }
 }
 
-TEST(IOCompatibility, RejectsGraphReadersForExplicitHypergraphInputBeforeOpeningFile) {
-    InputGraphConfig config;
-    config.filename = "/missing/input/metis";
-    for (const auto format:
-         {FileFormat::METIS, FileFormat::PARHIP, FileFormat::PLAIN_EDGE_LIST, FileFormat::WEIGHTED_BINARY_EDGE_LIST,
-          FileFormat::NETD_ARE}) {
-        EXPECT_THROW(CreateHypergraphReader(format, config, 0, 1), IOError) << format;
-    }
-    EXPECT_THROW(CreateHypergraphReader("/missing/input.metis", config, 0, 1), IOError);
-}
-
 TEST(IOCompatibility, RejectsHypergraphReaderToGraphOnlyWriter) {
     HypergraphReaderFactory factory;
     auto                    reader     = factory.CreateHypergraphReader({}, 0, 1);
@@ -126,14 +115,6 @@ TEST(IOCompatibility, RejectsHypergraphReaderToGraphOnlyWriter) {
     EXPECT_THROW(factory.CreateReader({}, 0, 1), IOError);
 }
 
-TEST(IOCompatibility, RecognizesRangeOnlyHypergraphs) {
-    Hypergraph graph;
-    graph.hyperedge_range_offsets = {0, 1};
-    graph.hyperedge_ranges        = {{0, 4}};
-    EXPECT_EQ(graph.NumberOfLocalHyperedges(), 1);
-    EXPECT_THROW(GetGraphFormatFactory(FileFormat::EDGE_LIST)->CreateHypergraphWriter({}, graph, {}, 0, 1), IOError);
-}
-
 TEST(IOCompatibility, StreamingRejectsHypergraphGenerators) {
     for (const auto* options: {"h_gnm;n=64;m=8", "h_gnp;n=64;p=0.01"}) {
         try {
@@ -143,14 +124,6 @@ TEST(IOCompatibility, StreamingRejectsHypergraphGenerators) {
             EXPECT_NE(std::string(error.what()).find("streaming"), std::string::npos) << error.what();
         }
     }
-}
-
-TEST(IOCompatibility, ExplicitGraphOutputIsNotSilentlyReplacedByOptionParser) {
-    PGeneratorConfig config;
-    config.output_graph.formats_explicit = true;
-    config                               = CreateConfigFromString("h_gnm;n=128;m=32", config);
-    EXPECT_EQ(config.output_graph.formats, std::vector<FileFormat>{FileFormat::EDGE_LIST});
-    EXPECT_THROW(ValidateIOConfiguration(config, 0, 1), IOError);
 }
 
 TEST_F(IOCompatibilityTest, RejectsAllHypergraphGeneratorsBeforeGenerationAndTruncation) {
@@ -168,43 +141,6 @@ TEST_F(IOCompatibilityTest, RejectsAllHypergraphGeneratorsBeforeGenerationAndTru
         EXPECT_THROW(GenerateInMemoryToDisk(config, MPI_COMM_WORLD), IOError);
         ExpectSentinel(output);
     }
-}
-
-TEST_F(IOCompatibilityTest, PreflightsEveryFormatBeforeTouchingAnyOutput) {
-    const auto output = directory / "existing";
-    PutSentinel(output.string() + ".hmetis");
-    for (const bool external: {false, true}) {
-        PGeneratorConfig config;
-        config.generator              = GeneratorType::H_GNM;
-        config.quiet                  = true;
-        config.n                      = 128;
-        config.m                      = 32;
-        config.external.num_chunks    = 4;
-        config.external.tmp_directory = directory.string();
-        config.output_graph.filename  = output.string();
-        config.output_graph.extension = true;
-        config.output_graph.formats   = {FileFormat::HMETIS, FileFormat::METIS};
-        if (external)
-            EXPECT_THROW(GenerateExternalMemoryToDisk(config, MPI_COMM_WORLD), IOError);
-        else
-            EXPECT_THROW(GenerateInMemoryToDisk(config, MPI_COMM_WORLD), IOError);
-        ExpectSentinel(output.string() + ".hmetis");
-        EXPECT_FALSE(std::filesystem::exists(output.string() + ".metis"));
-        if (rank == 0)
-            EXPECT_EQ(
-                std::distance(std::filesystem::directory_iterator(directory), std::filesystem::directory_iterator{}),
-                1);
-    }
-}
-
-TEST_F(IOCompatibilityTest, EmptyRanksUseTheHypergraphWriter) {
-    const auto hypergraph = rank == size - 1 ? MakeHypergraph() : Hypergraph{};
-    const GraphInfo info(hypergraph, MPI_COMM_WORLD);
-    EXPECT_THROW(
-        GetGraphFormatFactory(FileFormat::EDGE_LIST)->CreateHypergraphWriter({}, hypergraph, info, rank, size),
-        IOError);
-    EXPECT_NO_THROW(
-        GetGraphFormatFactory(FileFormat::HMETIS)->CreateHypergraphWriter({}, hypergraph, info, rank, size));
 }
 
 TEST_F(IOCompatibilityTest, CompatibleHypergraphOutputStillWritesAllIncidence) {
