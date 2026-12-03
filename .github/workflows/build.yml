@@ -22,7 +22,9 @@ jobs:
     timeout-minutes: 60
     steps:
     - name: Install dependencies
-      run: sudo apt-get install -y libopenmpi3 libopenmpi-dev libsparsehash-dev
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y libopenmpi3 libopenmpi-dev libsparsehash-dev
     - uses: actions/checkout@v4
       with:
         submodules: 'recursive'
