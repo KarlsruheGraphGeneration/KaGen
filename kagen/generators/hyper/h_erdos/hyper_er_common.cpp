@@ -529,9 +529,15 @@ ExactFixedCountHyperedgeGenerator<BigInt>::ComputeLocalCount(const SInt hyperedg
         throw ConfigurationError("Fixed-count generation exceeds the hyperedge population");
     }
 
-    if (num_partitions_ <= 0 || (num_partitions_ & (num_partitions_ - 1)) != 0) {
-        throw ConfigurationError("Minimum-partition fixed-count generation requires a power-of-two partition count");
+    if (num_partitions_ <= 0) {
+        throw ConfigurationError("Minimum-partition fixed-count generation requires at least one partition (chunk)");
     }
+
+    // A power-of-two partition count is not required: the recursive split uses the integer midpoint and exact
+    // child populations, so any number of chunks k yields an exact split with ~1/k of the population per chunk.
+    // if ((num_partitions_ & (num_partitions_ - 1)) != 0) {
+    //     throw ConfigurationError("Minimum-partition fixed-count generation requires a power-of-two partition count");
+    // }
 
     if (num_partitions_ == 1) {
         return {
