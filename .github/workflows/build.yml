@@ -24,7 +24,7 @@ jobs:
     - name: Install dependencies
       run: |
         sudo apt-get update
-        sudo apt-get install -y libopenmpi3 libopenmpi-dev libsparsehash-dev
+        sudo apt-get install -y libopenmpi3 libopenmpi-dev libsparsehash-dev libboost-dev
     - uses: actions/checkout@v4
       with:
         submodules: 'recursive'
