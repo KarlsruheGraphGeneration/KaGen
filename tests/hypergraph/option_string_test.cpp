@@ -39,7 +39,7 @@ TEST(HypergraphOptions, RejectsMalformedValuesAndConflictingAliases) {
           "exact;approx",
           "alpha=0.2;decay=0.3",
           "approx-range;approx-floyd",
-          "fast=maybe"}) {
+          "allow_duplicate_hyperedges=maybe"}) {
         EXPECT_THROW(CreateConfigFromString(std::string("cigam;n=128;") + suffix), std::exception) << suffix;
     }
 }

@@ -153,7 +153,7 @@ std::unordered_map<std::string, CIGAMMode> GetCIGAMModeMap() {
 
         {"exact", CIGAMMode::EXACT},
 
-        {"approx", CIGAMMode::APPROX},       {"fast", CIGAMMode::APPROX},
+        {"approx", CIGAMMode::APPROX},
     };
 }
 

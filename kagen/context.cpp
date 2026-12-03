@@ -625,7 +625,7 @@ PGeneratorConfig CreateConfigFromString(const std::string& options_str, PGenerat
         }
         const bool fixed_radius =
             read({"fixed_radius"}, config.r, parse_float) || options.count("r") || options.count("radius");
-        read({"fast", "allow_duplicates"}, config.allow_duplicates, parse_bool);
+        read({"allow_duplicate_hyperedges", "allow_duplicates"}, config.allow_duplicates, parse_bool);
         read({"approx"}, config.approx, parse_bool);
         if (options.count("exact")) {
             if (options.count("approx"))

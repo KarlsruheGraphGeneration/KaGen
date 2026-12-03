@@ -580,7 +580,9 @@ For hypergraphs, checks incidence arrays, vertex IDs, duplicate pins and model-s
         add_hgnm_size_distribution(params);
         add_approximation_options(cmd);
 
-        cmd->add_flag("--fast", config.allow_duplicates, "Do not check for duplicate edges in order to speed up");
+        cmd->add_flag(
+            "--allow-duplicate-hyperedges", config.allow_duplicates,
+            "Allow duplicate hyperedges instead of rejecting them (exact and approximate mode)");
         params->silent();
     }
 
@@ -594,7 +596,9 @@ For hypergraphs, checks incidence arrays, vertex IDs, duplicate pins and model-s
         add_explicit_hyperedge_sizes(params, "Explicit HGNP hyperedge sizes", false);
         add_approximation_options(cmd);
 
-        cmd->add_flag("--fast", config.allow_duplicates, "Do not check for duplicate edges in order to speed up");
+        cmd->add_flag(
+            "--allow-duplicate-hyperedges", config.allow_duplicates,
+            "Allow duplicate hyperedges instead of rejecting them (exact and approximate mode)");
         params->silent();
 
         add_hgnp_probabilities(cmd);
@@ -692,7 +696,10 @@ For hypergraphs, checks incidence arrays, vertex IDs, duplicate pins and model-s
         cmd->add_option("--size-decay", config.size_decay, "Geometric weighting across configured hyperedge sizes")
             ->check(CLI::Range(0.0, 1.0));
 
-        cmd->add_flag("--fast", config.allow_duplicates, "Skip duplicate checking where supported");
+        cmd->add_flag(
+            "--allow-duplicate-hyperedges", config.allow_duplicates,
+            "Allow duplicate hyperedges instead of rejecting them (exact and paper mode; approx mode always allows "
+            "them)");
     }
 #ifdef KAGEN_CGAL_FOUND
     { // RDG2D

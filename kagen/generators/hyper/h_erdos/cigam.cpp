@@ -669,7 +669,7 @@ void HyperCIGAM<BigInt>::GenerateBoundedBlock(
                 ++duplicate_rejections;
 
                 if (attempts > max_attempts) {
-                    throw ConfigurationError("CIGAM rejection sampling exceeded attempt limit; use --fast");
+                    throw ConfigurationError("CIGAM rejection sampling exceeded attempt limit; use --allow-duplicate-hyperedges");
                 }
 
                 continue;
@@ -712,7 +712,7 @@ void HyperCIGAM<BigInt>::ValidateExactBlockDensity(const SInt local_m, const lon
         const long double density = static_cast<long double>(local_m) / expl(log_block_size);
 
         if (density > 0.25L) {
-            throw ConfigurationError("Dense exact CIGAM block not implemented yet; use --fast");
+            throw ConfigurationError("Dense exact CIGAM block not implemented yet; use --allow-duplicate-hyperedges");
         }
     }
 }

@@ -474,7 +474,7 @@ void ExactFixedCountHyperedgeGenerator<BigInt>::ValidateDuplicateCheckingIsFeasi
     if (!config_.allow_duplicates && local_m > (SInt{1} << 26)) {
         throw ConfigurationError(
             "Duplicate checking for huge hypergraph generation "
-            "is infeasible; use --fast");
+            "is infeasible; use --allow-duplicate-hyperedges");
     }
 }
 
