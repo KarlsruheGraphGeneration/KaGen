@@ -133,7 +133,7 @@ protected:
         // Base case
         if (row_k == 1 && column_k == 1) {
             chunks_[chunk_start] =
-                std::make_tuple(n, chunk_start_column * chunk_size_, chunk_start_row * chunk_size_, false, offset);
+                std::make_tuple(n, chunk_start_row * chunk_size_, chunk_start_column * chunk_size_, false, offset);
             if (IsLocalChunk(chunk_id)) {
                 if (start_node_ > offset)
                     start_node_ = offset;
@@ -226,8 +226,8 @@ protected:
             SInt h = sampling::Spooky::hash(seed);
             // due to potential floating point inaccuracies clamp probability
             SInt    cell_vertices = rng_.GenerateBinomial(h, n, std::clamp(cell_area / total_area, 0.0, 1.0));
-            LPFloat cell_start_x  = std::get<1>(chunk) + ((i % cells_per_dim_) * cell_size_);
-            LPFloat cell_start_y  = std::get<2>(chunk) + ((i / cells_per_dim_) * cell_size_);
+            LPFloat cell_start_x  = std::get<1>(chunk) + (i / cells_per_dim_) * cell_size_;
+            LPFloat cell_start_y  = std::get<2>(chunk) + (i % cells_per_dim_) * cell_size_;
             if (cell_vertices != 0) {
                 cells_[ComputeGlobalCellId(chunk_id, i)] =
                     std::make_tuple(cell_vertices, cell_start_x, cell_start_y, false, offset);

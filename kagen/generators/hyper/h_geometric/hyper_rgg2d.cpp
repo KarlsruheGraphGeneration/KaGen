@@ -455,11 +455,12 @@ HyperRGG2D::CellMetadata HyperRGG2D::ReconstructCellMetadata(const SInt chunk_id
 
     DecodeCell(cell_id, cell_x, cell_y);
 
+    // Geometric2D stores chunk origins as (row offset, column offset); this generator uses x = column, y = row.
     return {
         .size    = vertices,
         .offset  = offset,
-        .start_x = std::get<1>(chunk) + (static_cast<LPFloat>(cell_x) * cell_size_),
-        .start_y = std::get<2>(chunk) + (static_cast<LPFloat>(cell_y) * cell_size_),
+        .start_x = std::get<2>(chunk) + (static_cast<LPFloat>(cell_x) * cell_size_),
+        .start_y = std::get<1>(chunk) + (static_cast<LPFloat>(cell_y) * cell_size_),
     };
 }
 
@@ -478,9 +479,10 @@ void HyperRGG2D::GenerateCellMetadataSubtree(
 
         const auto& chunk = chunks_[chunk_id];
 
+        // Geometric2D stores chunk origins as (row offset, column offset); this generator uses x = column, y = row.
         cells_[ComputeGlobalCellId(chunk_id, begin_cell)] = std::make_tuple(
-            vertices, std::get<1>(chunk) + (static_cast<LPFloat>(cell_x) * cell_size_),
-            std::get<2>(chunk) + (static_cast<LPFloat>(cell_y) * cell_size_), false, offset);
+            vertices, std::get<2>(chunk) + (static_cast<LPFloat>(cell_x) * cell_size_),
+            std::get<1>(chunk) + (static_cast<LPFloat>(cell_y) * cell_size_), false, offset);
 
         return;
     }
