@@ -117,7 +117,7 @@ TEST(CIGAMRankSamplingTest, BulkAscendingMatchesScalarReconstruction) {
         {0, 1}, {0, 64}, {17, 93}, {128, 257}, {256, 257},
     };
 
-    for (const auto [begin, end]: intervals) {
+    for (const auto& [begin, end]: intervals) {
         std::vector<long double> values;
         sample.FillAscending(begin, end, values);
 

@@ -45,7 +45,7 @@ bool Canonicalize(const Hypergraph& graph, const SInt edge, const SInt n, Canoni
         }
     }
     std::sort(intervals.begin(), intervals.end());
-    for (const auto [begin, end]: intervals) {
+    for (const auto& [begin, end]: intervals) {
         if (!result.empty() && begin < result.back())
             return false; // repeated incidence
         if (!result.empty() && begin == result.back())
