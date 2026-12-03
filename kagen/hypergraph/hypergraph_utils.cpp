@@ -312,24 +312,6 @@ double ExpectedPinsForCenterRadius(
     return static_cast<double>(config.n) * expected;
 }
 
-static inline double
-SampleRadiusQuantile(const double q, const double lower, const double upper, const double exponent) {
-    if (lower == upper) {
-        return lower;
-    }
-
-    const double log_lower = -exponent * std::log(lower);
-    const double log_upper = -exponent * std::log(upper);
-    const double max_log   = std::max(log_lower, log_upper);
-
-    const double scaled_lower = std::exp(log_lower - max_log);
-    const double scaled_upper = std::exp(log_upper - max_log);
-
-    const double mixed = std::lerp(scaled_lower, scaled_upper, q);
-
-    return std::clamp(std::exp(-(std::log(mixed) + max_log) / exponent), lower, upper);
-}
-
 double ExpectedPinsForCenterRadiusGeneratorApprox(
     double center_r, double radius, const PGeneratorConfig& config, double alpha, double target_r) {
     const int total_annuli = std::max(1, static_cast<int>(std::floor(alpha * target_r / std::numbers::ln2)));

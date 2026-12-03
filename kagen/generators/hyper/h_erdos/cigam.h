@@ -190,7 +190,10 @@ private:
     void AssertHyperedgeInvariants(const std::vector<SInt>& pins, SInt layer) const;
 };
 
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wpedantic"
 using HyperCIGAMBig   = HyperCIGAM<__int128>;
+#pragma GCC diagnostic pop
 using HyperCIGAMSmall = HyperCIGAM<SInt>;
 
 } // namespace kagen

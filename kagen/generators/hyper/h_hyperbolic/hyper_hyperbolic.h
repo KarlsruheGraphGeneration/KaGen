@@ -18,6 +18,8 @@
 
 #include <mpi.h>
 
+#include <limits>
+
 #include <tuple>
 #include <vector>
 
@@ -176,8 +178,19 @@ private:
     std::vector<Double>                    annulus_max_cosh_;
     std::vector<Double>                    annulus_max_sinh_;
 
-    SInt   replicated_inner_last_annulus_ = -1;
+    // SInt is unsigned: "no replicated inner annulus" needs an explicit sentinel instead of -1.
+    static constexpr SInt kNoReplicatedInnerAnnulus = std::numeric_limits<SInt>::max();
+
+    SInt   replicated_inner_last_annulus_ = kNoReplicatedInnerAnnulus;
     Double replicated_inner_radius_       = Double{0.0};
+
+    bool HasReplicatedInnerRegion() const {
+        return replicated_inner_last_annulus_ != kNoReplicatedInnerAnnulus;
+    }
+
+    SInt FirstNonReplicatedAnnulus() const {
+        return HasReplicatedInnerRegion() ? replicated_inner_last_annulus_ + SInt{1} : SInt{0};
+    }
 
     static constexpr SInt replicated_inner_vertex_budget_ = 4096;
 

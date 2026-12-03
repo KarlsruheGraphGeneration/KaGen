@@ -214,7 +214,7 @@ template <typename BigInt>
 void HyperGNP<BigInt>::GenerateApproxHyperedgesFromPlan(const HGNPSizePlan& entry) {
     const std::size_t cache_size = ComputeLogBinomCacheSize(entry.range.local_m, entry.range.begin, entry.range.end);
 
-    const double cache_start = MPI_Wtime();
+    [[maybe_unused]] const double cache_start = MPI_Wtime(); // only read with instrumentation
 
     LogBinomCache cache(entry.hyperedge_size, cache_size);
 
@@ -236,8 +236,9 @@ void HyperGNP<BigInt>::GenerateApproxHyperedgesFromPlan(const HGNPSizePlan& entr
 
     GenerateLocalHyperedges(entry, edge_seed, cache, pins, seen);
 
-    const LogBinomCacheStats& stats = cache.stats;
 #ifdef KAGEN_ENABLE_HYPER_INSTRUMENTATION
+    const LogBinomCacheStats& stats = cache.stats;
+
     instrumentation_.cache_map_calls += stats.map_calls;
 
     instrumentation_.cache_map_hits += stats.map_hits;
@@ -280,7 +281,7 @@ void HyperGNP<BigInt>::GenerateApproxHyperedgesFromPlan(const HGNPSizePlan& entr
 }
 
 template <typename BigInt>
-void HyperGNP<BigInt>::FinalizeCSR(MPI_Comm comm) {
+void HyperGNP<BigInt>::FinalizeCSR([[maybe_unused]] MPI_Comm comm) {
 #ifdef KAGEN_ENABLE_HYPER_INSTRUMENTATION
     std::cerr << "rank=" << rank_ << " pid=" << getpid() << " cpu=" << sched_getcpu() << '\n';
     struct TimingRow {
@@ -924,7 +925,8 @@ HGNPLocalGenerationRange HyperGNP<BigInt>::PrepareUnderflowApproxLocalRange(
 
     LogBinomCache cache(hyperedge_size);
 
-    const long double log_total = cache.Get(config_.n, hyperedge_size);
+    // Unused, but kept: the lookup fills the cache, and later lookups depend on its state.
+    [[maybe_unused]] const long double log_total = cache.Get(config_.n, hyperedge_size);
 
     const long double mass = MinRangeMassApproxCached(begin, end, config_.n, hyperedge_size, cache);
 
@@ -1258,9 +1260,9 @@ void HyperGNP<BigInt>::GenerateBudgetSizeCounts(const SInt lower_bound, const SI
 
     const SInt edge_budget = static_cast<SInt>(std::llround(config_.edge_budget));
 
-    const auto min_pins = static_cast<unsigned __int128>(lower_bound) * static_cast<unsigned __int128>(edge_budget);
-    const auto max_pins = static_cast<unsigned __int128>(upper_bound) * static_cast<unsigned __int128>(edge_budget);
-    const auto pins     = static_cast<unsigned __int128>(config_.size_dist_pin_budget);
+    const auto min_pins = static_cast<UInt128>(lower_bound) * static_cast<UInt128>(edge_budget);
+    const auto max_pins = static_cast<UInt128>(upper_bound) * static_cast<UInt128>(edge_budget);
+    const auto pins     = static_cast<UInt128>(config_.size_dist_pin_budget);
 
     if (pins < min_pins || pins > max_pins) {
         throw ConfigurationError("Invalid HGNP pin budget");

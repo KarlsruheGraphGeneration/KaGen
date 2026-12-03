@@ -175,7 +175,7 @@ HyperbolicGeometryPolicy<Double>::ReachableAnnulusRange(const Center& center, co
     last = std::clamp<SInt>(last, SInt{0}, gen_.total_annuli_ - SInt{1});
 
     // The replicated inner annuli are handled separately.
-    first = std::max<SInt>(first, gen_.replicated_inner_last_annulus_ + SInt{1});
+    first = std::max<SInt>(first, gen_.FirstNonReplicatedAnnulus());
 
     return {first, last};
 }
@@ -431,7 +431,7 @@ SInt HyperbolicGeometryPolicy<Double>::AddPartialCellExact(
 template <typename Double>
 SInt HyperbolicGeometryPolicy<Double>::AddReplicatedInnerVertices(
     const Center& center, const Double radius, std::vector<SInt>& pins) {
-    if (gen_.replicated_inner_last_annulus_ < 0 || gen_.replicated_inner_vertices_.id.empty()) {
+    if (!gen_.HasReplicatedInnerRegion() || gen_.replicated_inner_vertices_.id.empty()) {
         return 0;
     }
 

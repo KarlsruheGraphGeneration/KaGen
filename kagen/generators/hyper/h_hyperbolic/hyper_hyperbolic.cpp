@@ -183,7 +183,7 @@ void Hyper_Hyperbolic<Double>::PrecomputeRadiusBounds() {
 
 template <typename Double>
 void Hyper_Hyperbolic<Double>::SelectReplicatedInnerRegion() {
-    replicated_inner_last_annulus_ = -1;
+    replicated_inner_last_annulus_ = kNoReplicatedInnerAnnulus;
     replicated_inner_radius_       = Double{0.0};
 
     if (total_annuli_ <= 0 || replicated_inner_vertex_budget_ <= 0) {
@@ -209,7 +209,7 @@ void Hyper_Hyperbolic<Double>::SelectReplicatedInnerRegion() {
 
 template <typename Double>
 bool Hyper_Hyperbolic<Double>::IsReplicatedInnerAnnulus(const SInt annulus_id) const {
-    return replicated_inner_last_annulus_ >= 0 && annulus_id >= 0 && annulus_id <= replicated_inner_last_annulus_;
+    return HasReplicatedInnerRegion() && annulus_id <= replicated_inner_last_annulus_;
 }
 
 std::unique_ptr<Generator>
@@ -1060,7 +1060,7 @@ template <typename Double>
 void Hyper_Hyperbolic<Double>::BuildReplicatedInnerRegion() {
     replicated_inner_vertices_.clear();
 
-    if (replicated_inner_last_annulus_ < 0) {
+    if (!HasReplicatedInnerRegion()) {
         return;
     }
 
@@ -1123,7 +1123,7 @@ void Hyper_Hyperbolic<Double>::BuildReplicatedInnerRegion() {
         }
     }
 
-    SInt actual_last_annulus = -1;
+    SInt actual_last_annulus = kNoReplicatedInnerAnnulus;
 
     for (SInt annulus_id = 0; annulus_id <= candidate_last; ++annulus_id) {
         const auto& annulus_vertices = per_annulus[annulus_id];
@@ -1140,7 +1140,7 @@ void Hyper_Hyperbolic<Double>::BuildReplicatedInnerRegion() {
 
     replicated_inner_last_annulus_ = actual_last_annulus;
 
-    if (actual_last_annulus >= 0) {
+    if (actual_last_annulus != kNoReplicatedInnerAnnulus) {
         replicated_inner_radius_ = annulus_max_r_[actual_last_annulus];
     } else {
         replicated_inner_radius_ = Double{0.0};

@@ -43,7 +43,7 @@ long double SortedUniformOrderStatistics::NodeUniform(const SInt begin, const SI
 }
 
 long double SortedUniformOrderStatistics::Ascending(const SInt position) const {
-    if (position < 0 || position >= count_) {
+    if (position >= count_) {
         throw ConfigurationError("order-statistic position is outside [0, n)");
     }
 
@@ -90,7 +90,7 @@ long double SortedUniformOrderStatistics::Ascending(const SInt position) const {
 }
 
 long double SortedUniformOrderStatistics::Descending(const SInt position) const {
-    if (position < 0 || position >= count_) {
+    if (position >= count_) {
         throw ConfigurationError("order-statistic position is outside [0, n)");
     }
     return Ascending(count_ - 1 - position);
@@ -197,7 +197,7 @@ SInt FindMinBoundaryByMass(const SInt n, const SInt k, const SInt rank, const SI
 }
 
 CountInt BinomialExact(SInt n, SInt k) {
-    if (k < 0 || k > n) {
+    if (k > n) {
         return 0;
     }
 
@@ -273,7 +273,7 @@ long double LogAdd(long double a, long double b) {
 }
 
 long double BinomSmallExactLD(SInt n, SInt q) {
-    if (q < 0 || q > n) {
+    if (q > n) {
         return 0.0L;
     }
 
@@ -409,12 +409,12 @@ std::optional<SInt> TryBinomialSInt(SInt n, SInt k) {
 
     k = std::min(k, n - k);
 
-    unsigned __int128       result = 1;
-    const unsigned __int128 limit  = std::numeric_limits<SInt>::max();
+    UInt128       result = 1;
+    const UInt128 limit  = std::numeric_limits<SInt>::max();
 
     for (SInt i = 1; i <= k; ++i) {
-        unsigned __int128 numerator   = n - k + i;
-        unsigned __int128 denominator = i;
+        UInt128 numerator   = n - k + i;
+        UInt128 denominator = i;
 
         const auto g1 = std::gcd(static_cast<std::uint64_t>(numerator), static_cast<std::uint64_t>(denominator));
 
@@ -840,7 +840,7 @@ void ExactFixedCountHyperedgeGenerator<BigInt>::Generate(const SInt hyperedge_si
             "empty minimum range");
     }
 
-    const double cache_start = MPI_Wtime();
+    [[maybe_unused]] const double cache_start = MPI_Wtime(); // only read with instrumentation
 
     const std::size_t static_hint = ComputeLogBinomCacheSize(range.local_m, range.min_begin, range.min_end);
 
@@ -969,7 +969,7 @@ void SortedUniformOrderStatistics::FillAscendingRecursive(
 
 void SortedUniformOrderStatistics::FillAscending(
     const SInt begin, const SInt end, std::vector<long double>& values) const {
-    if (begin < 0 || begin > end || end > count_) {
+    if (begin > end || end > count_) {
         throw ConfigurationError("order-statistic interval is outside [0, n)");
     }
 
@@ -988,7 +988,7 @@ void SortedUniformOrderStatistics::FillAscending(
 
 void SortedUniformOrderStatistics::FillDescending(
     const SInt begin, const SInt end, std::vector<long double>& values) const {
-    if (begin < 0 || begin > end || end > count_) {
+    if (begin > end || end > count_) {
         throw ConfigurationError("order-statistic interval is outside [0, n)");
     }
 

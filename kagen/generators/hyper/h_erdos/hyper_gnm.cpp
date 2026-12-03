@@ -171,9 +171,9 @@ void HyperGNM<BigInt>::GenerateBoltzmannPinBudgetSizeCounts(
         throw ConfigurationError("Invalid hyperedge size range");
     }
 
-    const auto pins     = static_cast<unsigned __int128>(pin_budget);
-    const auto min_pins = static_cast<unsigned __int128>(lower_bound) * static_cast<unsigned __int128>(m);
-    const auto max_pins = static_cast<unsigned __int128>(upper_bound) * static_cast<unsigned __int128>(m);
+    const auto pins     = static_cast<UInt128>(pin_budget);
+    const auto min_pins = static_cast<UInt128>(lower_bound) * static_cast<UInt128>(m);
+    const auto max_pins = static_cast<UInt128>(upper_bound) * static_cast<UInt128>(m);
 
     if (pins < min_pins || pins > max_pins) {
         throw ConfigurationError("Invalid HGNM pin budget");
@@ -257,7 +257,7 @@ void HyperGNM<BigInt>::GenerateDeterministicGeometricSizeCounts(
 }
 
 template <typename BigInt>
-void HyperGNM<BigInt>::FinalizeCSR(MPI_Comm comm) {
+void HyperGNM<BigInt>::FinalizeCSR([[maybe_unused]] MPI_Comm comm) {
 #ifdef KAGEN_ENABLE_HYPER_INSTRUMENTATION
     auto reduce_sum_u64 = [&](const std::uint64_t local) {
         std::uint64_t global = 0;
@@ -571,7 +571,8 @@ SInt HyperGNM<BigInt>::RankSplitSeed(SInt hyperedge_size, SInt rank_begin, SInt 
 }
 
 template <typename BigInt>
-void HyperGNM<BigInt>::AccumulateCacheStats(const LogBinomCache& cache, const std::size_t requested_capacity) {
+void HyperGNM<BigInt>::AccumulateCacheStats(
+    [[maybe_unused]] const LogBinomCache& cache, [[maybe_unused]] const std::size_t requested_capacity) {
 #ifdef KAGEN_ENABLE_HYPER_INSTRUMENTATION
     const LogBinomCacheStats& stats = cache.stats;
 

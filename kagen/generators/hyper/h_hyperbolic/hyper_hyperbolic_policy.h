@@ -278,7 +278,7 @@ private:
             SInt center_annulus = static_cast<SInt>(std::floor(center.r / annulus_width));
 
             center_annulus                  = std::clamp<SInt>(center_annulus, 0, gen().total_annuli_ - 1);
-            const SInt first_normal_annulus = gen().replicated_inner_last_annulus_ + SInt{1};
+            const SInt first_normal_annulus = gen().FirstNonReplicatedAnnulus();
 
             if (first_normal_annulus >= gen().total_annuli_) {
                 return;
@@ -434,7 +434,6 @@ private:
             const CellBlock& block   = policy.GetCellBlock(annulus_id, chunk_id);
             const auto&      annulus = block.annulus;
 
-            assert(cell_id >= 0);
             assert(static_cast<std::size_t>(cell_id) < block.cells.size());
 
             const auto& stored_cell = block.cells[static_cast<std::size_t>(cell_id)];

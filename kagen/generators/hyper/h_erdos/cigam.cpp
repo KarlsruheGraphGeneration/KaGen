@@ -230,7 +230,7 @@ void HyperCIGAM<BigInt>::GenerateCSR() {
 }
 
 template <typename BigInt>
-void HyperCIGAM<BigInt>::FinalizeCSR(MPI_Comm comm) {
+void HyperCIGAM<BigInt>::FinalizeCSR([[maybe_unused]] MPI_Comm comm) {
 #ifdef KAGEN_ENABLE_HYPER_INSTRUMENTATION
     const auto& rank_stats = rank_order_statistics_.stats();
 
@@ -838,7 +838,7 @@ void HyperCIGAM<BigInt>::GenerateApproxBlock(
 // #### Math/ Layer helpers ####
 template <typename BigInt>
 long double HyperCIGAM<BigInt>::RankQuantile(const SInt position) const {
-    if (position < 0 || position >= config_.n) {
+    if (position >= config_.n) {
         throw ConfigurationError("CIGAM rank position is outside [0, n)");
     }
 
@@ -938,11 +938,11 @@ std::pair<SInt, SInt> HyperCIGAM<BigInt>::LayerEndpointRange(const SInt i, const
 
 template <typename BigInt>
 long double HyperCIGAM<BigInt>::LogProbabilityForDominant(const SInt i, const SInt layer) const {
-    if (i < 0 || i >= config_.n) {
+    if (i >= config_.n) {
         throw ConfigurationError("CIGAM dominant position is outside [0, n)");
     }
 
-    if (layer < 0 || layer >= NumLayers()) {
+    if (layer >= NumLayers()) {
         throw ConfigurationError("CIGAM layer is outside its valid range");
     }
 
@@ -1156,7 +1156,8 @@ void HyperCIGAM<BigInt>::PushCheckedHyperedge(const std::vector<SInt>& pins, con
 }
 
 template <typename BigInt>
-void HyperCIGAM<BigInt>::AssertHyperedgeInvariants(const std::vector<SInt>& pins, const SInt layer) const {
+void HyperCIGAM<BigInt>::AssertHyperedgeInvariants(
+    [[maybe_unused]] const std::vector<SInt>& pins, [[maybe_unused]] const SInt layer) const {
 #ifndef NDEBUG
     const SInt j = pins.back();
 
@@ -1545,7 +1546,9 @@ void HyperCIGAM<BigInt>::GeneratePythonDistributedCSR() {
                     continue;
                 }
 
+#ifndef NDEBUG
                 const std::size_t offsets_before = hypergraph_.hyperedge_offsets.size();
+#endif
 
                 GeneratePythonBlock(k, dominant, layer, j_min, j_max, ranks);
 

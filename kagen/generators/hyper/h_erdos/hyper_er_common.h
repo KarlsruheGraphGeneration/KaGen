@@ -23,6 +23,12 @@
 
 namespace kagen {
 
+// 128-bit intermediate for overflow-free products of 64-bit counts (GCC/Clang extension).
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wpedantic"
+using UInt128 = unsigned __int128;
+#pragma GCC diagnostic pop
+
 // Communication-free random access to one jointly consistent sample of the
 // order statistics of n independent U(0, 1) variables.
 //
@@ -663,7 +669,7 @@ private:
 
     SInt candidate_;
     SInt candidate_x_;
-    SInt n_;
+    [[maybe_unused]] SInt n_; // only read in assertions
     SInt k_;
 
     long double candidate_residual_;
@@ -676,7 +682,7 @@ private:
     long double k_tail_residual_;
 
     SInt local_begin_;
-    SInt local_end_;
+    [[maybe_unused]] SInt local_end_; // only read in assertions
 };
 struct CorrectedMinimumCandidate {
     SInt        candidate;
@@ -934,14 +940,6 @@ SInt SampleMinimumImplicit(
     using UniformType = decltype(raw_u);
 
     const long double u = static_cast<long double>(std::min(raw_u, std::nextafter(UniformType{1}, UniformType{0})));
-
-    auto cached_log_binomial = [&](const SInt x) -> long double {
-        if (cache_gets) {
-            ++(*cache_gets);
-        }
-
-        return cache.Get(x, k);
-    };
 
     assert(cache.range_initialized);
     assert(cache.fixed_k == k);
