@@ -9,20 +9,28 @@
 #include "kagen/tools/validator.h"
 
 #include <mpi.h>
-#include <sys/resource.h>
+#ifdef KAGEN_ENABLE_PEAK_RSS
+    #include <sys/resource.h>
+#endif
 
 #include <cmath>
 #include <iomanip>
 #include <iostream>
 
 namespace kagen {
+#ifdef KAGEN_ENABLE_PEAK_RSS
 namespace {
 long PeakRSSKiB() {
     rusage usage{};
     getrusage(RUSAGE_SELF, &usage);
+    #ifdef __APPLE__
+    return usage.ru_maxrss / 1024; // bytes on macOS
+    #else
     return usage.ru_maxrss; // KiB on Linux
+    #endif
 }
 } // namespace
+#endif
 
 void GenerateInMemoryToDisk(PGeneratorConfig config, MPI_Comm comm) {
     PEID size, rank;
@@ -163,13 +171,16 @@ GeneratedInstance GenerateInMemory(
         generator->PermuteVertices(config, comm);
     }
 
-    auto instance         = generator->TakeInstance();
+    auto instance = generator->TakeInstance();
+
+#ifdef KAGEN_ENABLE_PEAK_RSS
     long max_peak_rss_kib = 0;
     long sum_peak_rss_kib = 0;
 
     const long local_peak_rss_kib = PeakRSSKiB();
     MPI_Reduce(&local_peak_rss_kib, &max_peak_rss_kib, 1, MPI_LONG, MPI_MAX, ROOT, comm);
     MPI_Reduce(&local_peak_rss_kib, &sum_peak_rss_kib, 1, MPI_LONG, MPI_SUM, ROOT, comm);
+#endif
 
     // Validation
     if (config.validate_simple_graph) {
@@ -198,8 +209,10 @@ GeneratedInstance GenerateInMemory(
         if (output_info) {
             std::cout << "Generation took " << std::fixed << std::setprecision(3) << t_end_graphgen - t_start_graphgen
                       << " seconds" << '\n';
+#ifdef KAGEN_ENABLE_PEAK_RSS
             std::cout << "Peak RSS max: " << max_peak_rss_kib << " KiB" << '\n';
             std::cout << "Peak RSS avg: " << (sum_peak_rss_kib / size) << " KiB" << '\n';
+#endif
 
             std::cout << "-------------------------------------------------------------------------------" << '\n';
         }
