@@ -180,4 +180,17 @@ void UniformRandomEdgeWeightGenerator::GenerateEdgeWeights(const Edgelist& edgel
     EdgeRange edge_range(edgelist);
     GenerateEdgeWeightsImpl(edge_range, weights, config_, vertex_range_, comm_);
 }
+
+void UniformRandomEdgeWeightGenerator::GenerateEdgeWeights(const Hypergraph& hypergraph, EdgeWeights& weights) {
+    // Each hyperedge is stored on exactly one PE, so no exchange is needed.
+    PEID rank;
+    MPI_Comm_rank(comm_, &rank);
+    std::mt19937                         gen = get_random_generator(rank);
+    std::uniform_int_distribution<SSInt> weight_dist(config_.weight_range_begin, config_.weight_range_end - 1);
+
+    weights.resize(hypergraph.NumberOfLocalHyperedges());
+    for (auto& weight: weights) {
+        weight = weight_dist(gen);
+    }
+}
 } // namespace kagen

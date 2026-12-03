@@ -16,9 +16,9 @@ public:
 
     Generator* Generate(GraphRepresentation representation);
 
-    void GenerateEdgeWeights(EdgeWeightConfig weight_config, MPI_Comm comm);
+    virtual void GenerateEdgeWeights(EdgeWeightConfig weight_config, MPI_Comm comm);
 
-    void GenerateVertexWeights(VertexWeightConfig weight_config, MPI_Comm comm);
+    virtual void GenerateVertexWeights(VertexWeightConfig weight_config, MPI_Comm comm);
 
     Generator* Finalize(MPI_Comm comm);
 
@@ -91,6 +91,10 @@ public:
     GeneratedInstance TakeInstance() final;
     bool IsHypergraph() const final { return true; }
     SInt GetNumberOfEdges() const final;
+
+    void GenerateEdgeWeights(EdgeWeightConfig weight_config, MPI_Comm comm) final;
+
+    void GenerateVertexWeights(VertexWeightConfig weight_config, MPI_Comm comm) final;
 
 protected:
     void GenerateEdgeList() final;

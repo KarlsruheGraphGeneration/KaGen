@@ -439,6 +439,15 @@ SInt HypergraphGenerator::GetNumberOfEdges() const {
     return hypergraph_.NumberOfLocalHyperedges();
 }
 
+void HypergraphGenerator::GenerateEdgeWeights(EdgeWeightConfig weight_config, MPI_Comm comm) {
+    CreateEdgeWeightGenerator(weight_config, comm, hypergraph_.vertex_range)
+        ->GenerateEdgeWeights(hypergraph_, hypergraph_.hyperedge_weights);
+}
+
+void HypergraphGenerator::GenerateVertexWeights(VertexWeightConfig weight_config, MPI_Comm comm) {
+    CreateVertexWeightGenerator(weight_config, comm)->GenerateVertexWeights(hypergraph_, hypergraph_.vertex_weights);
+}
+
 void HypergraphGenerator::GenerateEdgeList() {
     GenerateCSR();
 }

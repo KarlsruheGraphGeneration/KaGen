@@ -112,6 +112,9 @@ GeneratedInstance GenerateInMemory(
         if (config.permute) {
             throw ConfigurationError("Vertex permutation is not implemented for hypergraphs yet");
         }
+        if (config.edge_weights.generator_type == EdgeWeightGeneratorType::EUCLIDEAN_DISTANCE) {
+            throw ConfigurationError("euclidean distance edge weights are not supported for hypergraphs");
+        }
         representation = GraphRepresentation::CSR;
     }
 
@@ -144,10 +147,8 @@ GeneratedInstance GenerateInMemory(
     if (output_info) {
         std::cout << "Generating weights ... " << std::flush;
     }
-    if (!is_hypergraph) {
-        generator->GenerateEdgeWeights(config.edge_weights, comm);
-        generator->GenerateVertexWeights(config.vertex_weights, comm);
-    }
+    generator->GenerateEdgeWeights(config.edge_weights, comm);
+    generator->GenerateVertexWeights(config.vertex_weights, comm);
     if (output_info) {
         std::cout << "OK" << std::endl;
     }

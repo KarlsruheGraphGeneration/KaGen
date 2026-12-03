@@ -29,10 +29,6 @@ HyperRGG2DFactory::NormalizeParameters(PGeneratorConfig config, PEID rank, const
 
     config.is_hypergraph         = true;
 
-    if (config.edge_weights.generator_type != EdgeWeightGeneratorType::DEFAULT) {
-        throw ConfigurationError("edge weights are not implemented for hypergraphs yet");
-    }
-
     //
     // Convert expected hyperedge-size bounds to Euclidean radius bounds.
     //

@@ -858,8 +858,8 @@ PGeneratorConfig CreateConfigFromString(const std::string& options_str, PGenerat
             throw std::runtime_error("vertex permutation is not implemented for hypergraphs yet");
         }
 
-        if (config.edge_weights.generator_type != EdgeWeightGeneratorType::DEFAULT) {
-            throw std::runtime_error("edge weights are not implemented for hypergraphs yet");
+        if (config.edge_weights.generator_type == EdgeWeightGeneratorType::EUCLIDEAN_DISTANCE) {
+            throw std::runtime_error("euclidean distance edge weights are not supported for hypergraphs");
         }
 
         if (!config.output_graph.formats_explicit && config.output_graph.formats.size() == 1
