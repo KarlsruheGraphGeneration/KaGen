@@ -416,15 +416,8 @@ void EdgeListOnlyGenerator::FinalizeCSR(MPI_Comm comm) {
 }
 
 SInt Generator::GetNumberOfEdges() const {
-    switch (graph_.representation) {
-        case GraphRepresentation::EDGE_LIST:
-            return static_cast<SInt>(graph_.edges.size());
-
-        case GraphRepresentation::CSR:
-            return static_cast<SInt>(graph_.adjncy.size());
-    }
-
-    return SInt{0};
+    // Edges are in exactly one of the two arrays; graph_.representation is only valid after Finalize().
+    return static_cast<SInt>(std::max(graph_.adjncy.size(), graph_.edges.size()));
 }
 
 Graph Generator::Take() {
