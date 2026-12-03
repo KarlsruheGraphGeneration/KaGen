@@ -170,13 +170,24 @@ double ExpectedSquaredHyperedgeRadius(const double lower, const double upper, co
     return numerator / denominator;
 }
 
+double MaxExpectedSquaredHyperedgeRadius(const double lower, const double upper) {
+    if (lower <= 0.0 || upper <= 0.0 || lower > upper) {
+        throw ConfigurationError("invalid radius bounds");
+    }
+    if (lower == upper) {
+        return lower * lower;
+    }
+    // Limit of ExpectedSquaredHyperedgeRadius for alpha -> 0, i.e., radius density proportional to 1/r.
+    return (upper * upper - lower * lower) / (2.0 * std::log(upper / lower));
+}
+
 double SolveRadiusExponentForExpectedPins(const double target_e_r2, const double lower, const double upper) {
     if (lower <= 0.0 || upper <= 0.0 || lower > upper) {
         throw ConfigurationError("invalid radius bounds");
     }
 
     const double min_e_r2 = lower * lower;
-    const double max_e_r2 = upper * upper;
+    const double max_e_r2 = MaxExpectedSquaredHyperedgeRadius(lower, upper);
 
     if (target_e_r2 < min_e_r2 || target_e_r2 > max_e_r2) {
         throw ConfigurationError(
@@ -622,6 +633,16 @@ double SolveHyperbolicRadiusExponentForExpectedPins(const PGeneratorConfig& conf
 
     double lo = 1e-6;
     double hi = 1.0;
+
+    // The expected size decreases in the exponent, so expected_per_edge(lo) is (nearly) the largest reachable size.
+    const double max_per_edge = expected_per_edge(lo);
+    if (target_per_edge > max_per_edge * (1.0 + 1e-4)) {
+        throw ConfigurationError(
+            std::format(
+                "expected total pins target is unreachable with the hyperedge size/radius bounds: requested {} "
+                "pins, at most about {} pins are possible",
+                config.size_dist_pin_budget, static_cast<SInt>(max_per_edge * static_cast<double>(config.m))));
+    }
 
     while (expected_per_edge(hi) > target_per_edge) {
         hi *= 2.0;

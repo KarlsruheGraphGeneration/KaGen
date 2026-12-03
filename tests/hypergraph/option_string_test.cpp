@@ -44,6 +44,13 @@ TEST(HypergraphOptions, RejectsMalformedValuesAndConflictingAliases) {
     }
 }
 
+TEST(HypergraphOptions, RejectsRadiusExponentTogetherWithPinBudget) {
+    EXPECT_THROW(
+        CreateConfigFromString("hyper_rgg2d;n=1024;m=64;radius_exponent=2;pin_budget=512"), std::exception);
+    EXPECT_NO_THROW(CreateConfigFromString("hyper_rgg2d;n=1024;m=64;pin_budget=512"));
+    EXPECT_NO_THROW(CreateConfigFromString("hyper_rgg2d;n=1024;m=64;radius_exponent=2"));
+}
+
 TEST(HypergraphOptions, AllFiveModelsGenerateThroughPublicOptionStringApi) {
     for (const auto* options:
          {"h_gnm;n=128;m=32;k=4;lower-size-bound=3;upper-size-bound=3", "h_gnp;n=6;k=4;sizes=3;p=1",

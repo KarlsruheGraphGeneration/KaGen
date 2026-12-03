@@ -666,6 +666,9 @@ PGeneratorConfig CreateConfigFromString(const std::string& options_str, PGenerat
         const bool radius_exponent =
             read({"radius_exponent", "hyperedge_radius_exponent"}, config.hyperedge_radius_exponent, parse_float);
         read({"random_radius"}, config.random_radius, parse_bool);
+        if (radius_exponent && pin_budget) {
+            throw std::invalid_argument("specify a radius exponent or a pin budget, not both");
+        }
         if (radius_exponent || pin_budget)
             config.random_radius = true;
         if ((type == GeneratorType::HRGG_2D || type == GeneratorType::H_RHG) && fixed_radius && config.random_radius) {

@@ -200,9 +200,11 @@ TEST(HHyperbolic, SupportsPinBudgetMode) {
     //
     // Mean expected hyperedge size:
     //
-    //     8000 / 1000 = 8
+    //     4000 / 1000 = 4
     //
-    config.size_dist_pin_budget = 8000;
+    // (a mean of 8 is not reachable with these bounds and radius exponents > 0)
+    //
+    config.size_dist_pin_budget = 4000;
 
     const auto hypergraph = GenerateAndGather(config);
 
@@ -253,4 +255,25 @@ TEST(HHyperbolic, DifferentSeedsProduceDifferentHypergraphs) {
     ASSERT_GT(CountPins(first), std::size_t{0});
     ASSERT_GT(CountPins(second), std::size_t{0});
     EXPECT_NE(Canonicalize(first), Canonicalize(second));
+}
+
+TEST(HHyperbolic, RejectsUnreachablePinBudget) {
+    auto config = DefaultConfig();
+
+    config.random_radius         = true;
+    config.size_dist_lower_bound = 2;
+    config.size_dist_upper_bound = 16;
+
+    //
+    // Mean size 15.9 lies in [2, 16], but is above what radius exponents > 0 can reach.
+    //
+    config.size_dist_pin_budget = 15900;
+
+    PEID rank;
+    PEID size;
+    MPI_Comm_rank(MPI_COMM_WORLD, &rank);
+    MPI_Comm_size(MPI_COMM_WORLD, &size);
+
+    Hyper_HyperbolicFactory factory;
+    EXPECT_THROW(factory.NormalizeParameters(config, rank, size, false), ConfigurationError);
 }

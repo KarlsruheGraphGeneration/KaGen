@@ -102,6 +102,8 @@ void FloydSampleGeometricAppend(
 }
 
 double ExpectedSquaredHyperedgeRadius(double lower, double upper, double alpha);
+//! Supremum of ExpectedSquaredHyperedgeRadius over alpha > 0 (attained as alpha -> 0).
+double MaxExpectedSquaredHyperedgeRadius(double lower, double upper);
 double SolveRadiusExponentForExpectedPins(double target_e_r2, double lower, double upper);
 
 double SolveHyperbolicRadiusExponentForExpectedPins(const PGeneratorConfig& config);

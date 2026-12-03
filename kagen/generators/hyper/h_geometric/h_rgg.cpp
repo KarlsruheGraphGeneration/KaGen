@@ -5,6 +5,8 @@
 #include "kagen/hypergraph/hypergraph_utils.h"
 #include "kagen/kagen.h"
 
+#include <cmath>
+#include <format>
 #include <memory>
 
 namespace kagen {
@@ -87,8 +89,22 @@ HyperRGG2DFactory::NormalizeParameters(PGeneratorConfig config, PEID rank, const
             upper_bound = config.max_hyperedge_radius;
         }
 
-        const double target_expected_r2 = static_cast<double>(config.size_dist_pin_budget)
-                                          / (static_cast<double>(config.m) * static_cast<double>(config.n) * M_PI);
+        const double pins_per_r2 = static_cast<double>(config.m) * static_cast<double>(config.n) * M_PI;
+        const double target_expected_r2 = static_cast<double>(config.size_dist_pin_budget) / pins_per_r2;
+
+        // A radius exponent > 0 can only reach E[r^2] in [lower^2, MaxExpectedSquaredHyperedgeRadius(...)].
+        const double min_e_r2 = lower_bound * lower_bound;
+        const double max_e_r2 = MaxExpectedSquaredHyperedgeRadius(lower_bound, upper_bound);
+        if (target_expected_r2 < min_e_r2 || target_expected_r2 > max_e_r2) {
+            const double min_pins = min_e_r2 * pins_per_r2;
+            const double max_pins = max_e_r2 * pins_per_r2;
+            throw ConfigurationError(
+                std::format(
+                    "expected total pins target is unreachable with the hyperedge size/radius bounds: requested {} "
+                    "pins, possible range is about [{}, {}]",
+                    config.size_dist_pin_budget, static_cast<SInt>(std::ceil(min_pins)),
+                    static_cast<SInt>(std::floor(max_pins))));
+        }
 
         config.hyperedge_radius_exponent =
             SolveRadiusExponentForExpectedPins(target_expected_r2, lower_bound, upper_bound);

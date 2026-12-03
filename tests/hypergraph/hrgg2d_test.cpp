@@ -284,3 +284,29 @@ TEST(HRGG2DTest, PinBudgetModeWorks) {
 
     ExpectValidHypergraph(hypergraph, config.n);
 }
+
+TEST(HRGG2DTest, RejectsUnreachablePinBudget) {
+    auto config = BaseConfig();
+
+    config.random_radius         = true;
+    config.r                     = 0.0;
+    config.size_dist_lower_bound = 2;
+    config.size_dist_upper_bound = 32;
+
+    //
+    // Mean size 20 lies in [2, 32], but radius exponents > 0 reach at most
+    // (32 - 2) / ln(16) ~ 10.8, i.e., about 692 pins.
+    //
+    config.size_dist_pin_budget = 1280;
+
+    PEID rank;
+    PEID size;
+    MPI_Comm_rank(MPI_COMM_WORLD, &rank);
+    MPI_Comm_size(MPI_COMM_WORLD, &size);
+
+    HyperRGG2DFactory factory;
+    EXPECT_THROW(factory.NormalizeParameters(config, rank, size, false), ConfigurationError);
+
+    config.size_dist_pin_budget = 640;
+    EXPECT_NO_THROW(factory.NormalizeParameters(config, rank, size, false));
+}
