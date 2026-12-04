@@ -43,13 +43,8 @@ constexpr bool kIsHypergraph = std::is_same_v<Instance, Hypergraph>;
 template <typename Instance>
 constexpr const char* kInstanceName = kIsHypergraph<Instance> ? "hypergraph" : "graph";
 
-//! A generator with normalized parameters, ready to generate.
-struct PreparedGenerator {
-    PGeneratorConfig           config;
-    std::unique_ptr<Generator> generator;
-};
-
-PreparedGenerator PrepareGenerator(const PGeneratorConfig& config_template, MPI_Comm comm) {
+//! Returns the configuration with parameters normalized by the generator factory.
+PGeneratorConfig NormalizeConfig(const PGeneratorConfig& config_template, MPI_Comm comm) {
     PEID rank, size;
     MPI_Comm_rank(comm, &rank);
     MPI_Comm_size(comm, &size);
@@ -75,9 +70,15 @@ PreparedGenerator PrepareGenerator(const PGeneratorConfig& config_template, MPI_
         MPI_Barrier(comm);
         MPI_Abort(comm, 1);
     }
+    return config;
+}
 
-    auto generator = factory->CreateCollectively(config, rank, size, comm);
-    return {std::move(config), std::move(generator)};
+//! Generators keep a reference to `config`: it must outlive the returned generator.
+std::unique_ptr<Generator> CreateGenerator(const PGeneratorConfig& config, MPI_Comm comm) {
+    PEID rank, size;
+    MPI_Comm_rank(comm, &rank);
+    MPI_Comm_size(comm, &size);
+    return CreateGeneratorFactory(config.generator)->CreateCollectively(config, rank, size, comm);
 }
 
 bool Validate(Graph& graph, const PGeneratorConfig& config, MPI_Comm comm) {
@@ -136,13 +137,12 @@ std::unique_ptr<GraphWriter> CreateWriter(
 //! Runs the generation pipeline that graphs and hypergraphs share; only taking the result, validation and statistics
 //! depend on the instance type. The caller must have checked that the generator produces `Instance`.
 template <typename Instance>
-Instance RunGenerator(PreparedGenerator prepared, GraphRepresentation representation, MPI_Comm comm) {
+Instance RunGenerator(
+    const PGeneratorConfig& config, std::unique_ptr<Generator> generator, GraphRepresentation representation,
+    MPI_Comm comm) {
     PEID rank, size;
     MPI_Comm_rank(comm, &rank);
     MPI_Comm_size(comm, &size);
-
-    const auto& config    = prepared.config;
-    auto&       generator = prepared.generator;
 
     const bool output_error = rank == ROOT;
     const bool output_info  = rank == ROOT && !config.quiet;
@@ -305,25 +305,28 @@ void GenerateInMemoryToDisk(PGeneratorConfig config, MPI_Comm comm) {
     WithCollectiveIO(io_comm, [&] { ValidateIOConfiguration(config, rank, size); });
 
     // The generator decides the instance kind, e.g., after probing an input file.
-    auto prepared = PrepareGenerator(config, comm);
-    if (prepared.generator->IsHypergraph()) {
-        auto hypergraph = RunGenerator<Hypergraph>(std::move(prepared), GraphRepresentation::CSR, comm);
+    const PGeneratorConfig normalized_config = NormalizeConfig(config, comm);
+    auto                   generator         = CreateGenerator(normalized_config, comm);
+    if (generator->IsHypergraph()) {
+        auto hypergraph =
+            RunGenerator<Hypergraph>(normalized_config, std::move(generator), GraphRepresentation::CSR, comm);
         WriteToDisk(hypergraph, std::move(config), comm);
     } else {
-        auto graph = RunGenerator<Graph>(std::move(prepared), GraphRepresentation::EDGE_LIST, comm);
+        auto graph = RunGenerator<Graph>(normalized_config, std::move(generator), GraphRepresentation::EDGE_LIST, comm);
         WriteToDisk(graph, std::move(config), comm);
     }
 }
 
 template <typename Instance>
 Instance GenerateInMemory(const PGeneratorConfig& config, const GraphRepresentation representation, MPI_Comm comm) {
-    auto prepared = PrepareGenerator(config, comm);
-    if (prepared.generator->IsHypergraph() != kIsHypergraph<Instance>) {
+    const PGeneratorConfig normalized_config = NormalizeConfig(config, comm);
+    auto                   generator         = CreateGenerator(normalized_config, comm);
+    if (generator->IsHypergraph() != kIsHypergraph<Instance>) {
         throw ConfigurationError(
             kIsHypergraph<Instance> ? "options request a graph; expected a hypergraph"
                                     : "options request a hypergraph; expected a graph");
     }
-    return RunGenerator<Instance>(std::move(prepared), representation, comm);
+    return RunGenerator<Instance>(normalized_config, std::move(generator), representation, comm);
 }
 
 template Graph      GenerateInMemory<Graph>(const PGeneratorConfig&, GraphRepresentation, MPI_Comm);
