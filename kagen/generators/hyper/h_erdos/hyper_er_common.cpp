@@ -508,16 +508,10 @@ double ExactFixedCountHyperedgeGenerator<BigInt>::SplitProbability(
     }
 
     // This conversion is performed only once per level of the rank's
-    // root-to-leaf path. Using a high-precision floating ratio avoids
+    // root-to-leaf path. The exact ratio, correctly rounded to a double, avoids
     // magnitude-dependent native-integer dispatch and does not require
     // materializing or sampling from a machine-sized population.
-    using ProbabilityFloat = boost::multiprecision::cpp_dec_float_50;
-
-    const ProbabilityFloat numerator   = child_population.convert_to<ProbabilityFloat>();
-    const ProbabilityFloat denominator = parent_population.convert_to<ProbabilityFloat>();
-    const ProbabilityFloat probability = numerator / denominator;
-
-    return std::clamp(probability.convert_to<double>(), 0.0, 1.0);
+    return std::clamp(CountIntRatioToDouble(child_population, parent_population), 0.0, 1.0);
 }
 
 template <typename BigInt>

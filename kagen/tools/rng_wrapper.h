@@ -12,9 +12,6 @@
 #include "kagen/kagen.h"
 #include "kagen/sampling/methodR.hpp"
 
-#include <boost/multiprecision/cpp_dec_float.hpp>
-#include <boost/multiprecision/cpp_int.hpp>
-
 #include <algorithm>
 #include <limits>
 #include <random>
@@ -22,9 +19,6 @@
 namespace kagen {
 template <typename int_t = std::int64_t>
 class RNGWrapper {
-    using CountInt   = boost::multiprecision::cpp_int;
-    using CountFloat = boost::multiprecision::cpp_dec_float_50;
-
 public:
     RNGWrapper(const PGeneratorConfig& config) : config_(config), rng_(0), hyp_(0) {}
 
@@ -103,34 +97,6 @@ public:
         std::poisson_distribution<SInt> poisson(lambda);
 
         return poisson(rng_);
-    }
-
-    SInt GenerateBinomialHuge(SInt seed, CountInt n, LPFloat p) {
-        if (p <= 0.0) {
-            return 0;
-        }
-
-        if (p >= 1.0) {
-            if (n > std::numeric_limits<SInt>::max()) {
-                throw ConfigurationError("Binomial variate exceeds SInt range");
-            }
-
-            return n.convert_to<SInt>();
-        }
-
-        if (n <= std::numeric_limits<SInt>::max()) {
-            return GenerateBinomial(seed, n.convert_to<SInt>(), p);
-        }
-
-        const CountFloat mean = CountFloat(n) * CountFloat(p);
-
-        if (mean > CountFloat(std::numeric_limits<SInt>::max())) {
-            throw ConfigurationError("Expected binomial variate exceeds SInt range");
-        }
-
-        // Temporary exact-path stopgap:
-        // mathematically exact huge-n binomial still missing.
-        throw ConfigurationError("Huge-population exact binomial sampler not implemented yet");
     }
 
 private:

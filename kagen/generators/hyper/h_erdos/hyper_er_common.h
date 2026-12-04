@@ -9,7 +9,6 @@
 #include "kagen/tools/mersenne.h"
 #include "kagen/tools/rng_wrapper.h"
 
-#include <boost/multiprecision/cpp_dec_float.hpp>
 #include <boost/multiprecision/cpp_int.hpp>
 
 #include <algorithm>
@@ -1308,6 +1307,44 @@ inline long double ApproximateCountIntRatio(const CountInt& numerator, const Cou
     const long double ratio = std::ldexp(mantissa, static_cast<int>(exponent));
 
     return std::clamp(ratio, 0.0L, 1.0L);
+}
+
+/*
+ * Correctly rounded double of numerator / denominator.
+ *
+ * The quotient numerator * 2^shift / denominator is computed exactly with 63 or
+ * 64 significant bits. A nonzero remainder is folded into its lowest bit (a
+ * "sticky" bit), which lies below the rounding position of a double, so the
+ * final integer-to-double conversion rounds to nearest exactly as the real
+ * ratio would. Ratios below DBL_MIN can be rounded twice by ldexp; the
+ * probabilities computed here are far larger.
+ */
+inline double CountIntRatioToDouble(const CountInt& numerator, const CountInt& denominator) {
+    if (denominator <= 0) {
+        throw ConfigurationError("CountIntRatioToDouble requires denominator > 0");
+    }
+
+    if (numerator <= 0) {
+        return 0.0;
+    }
+
+    if (numerator >= denominator) {
+        return 1.0;
+    }
+
+    // numerator / denominator lies in (2^(a-b-1), 2^(a-b+1)) for a = msb(numerator), b = msb(denominator),
+    // so scaling by 2^(b-a+63) puts the quotient in (2^62, 2^64).
+    const unsigned shift = static_cast<unsigned>(boost::multiprecision::msb(denominator))
+                           - static_cast<unsigned>(boost::multiprecision::msb(numerator)) + 63U;
+
+    const CountInt scaled = numerator << shift;
+
+    std::uint64_t quotient = (scaled / denominator).convert_to<std::uint64_t>();
+    if (scaled % denominator != 0) {
+        quotient |= 1U;
+    }
+
+    return std::ldexp(static_cast<double>(quotient), -static_cast<int>(shift));
 }
 
 struct ExactDyadicProbability {

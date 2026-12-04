@@ -6,7 +6,9 @@
 #include "kagen/tools/rng_wrapper.h"
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
+#include <unordered_set>
 #include <vector>
 
 namespace kagen {
