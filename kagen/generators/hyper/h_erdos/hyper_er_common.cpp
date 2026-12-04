@@ -2,7 +2,7 @@
 
 #include "kagen/kagen.h"
 
-#include <boost/math/special_functions/beta.hpp>
+#include "kagen/tools/beta_sampling.h"
 
 #include <algorithm>
 #include <chrono>
@@ -33,13 +33,9 @@ SortedUniformOrderStatistics::SortedUniformOrderStatistics(const SInt count, con
     }
 }
 
-long double SortedUniformOrderStatistics::NodeUniform(const SInt begin, const SInt end) const {
-    std::uint64_t key = MixSortedUniformKey(seed_ ^ kSortedUniformStream, static_cast<std::uint64_t>(begin));
-    key               = MixSortedUniformKey(key, static_cast<std::uint64_t>(end));
-
-    // The half-unit offset gives a binary64-grid value strictly inside (0, 1),
-    // which is required by the inverse beta CDF.
-    return (static_cast<long double>(key >> 11U) + 0.5L) * kInverseTwoTo53;
+std::uint64_t SortedUniformOrderStatistics::NodeKey(const SInt begin, const SInt end) const {
+    const std::uint64_t key = MixSortedUniformKey(seed_ ^ kSortedUniformStream, static_cast<std::uint64_t>(begin));
+    return MixSortedUniformKey(key, static_cast<std::uint64_t>(end));
 }
 
 long double SortedUniformOrderStatistics::Ascending(const SInt position) const {
@@ -57,23 +53,8 @@ long double SortedUniformOrderStatistics::Ascending(const SInt position) const {
     long double upper = 1.0L;
 
     while (true) {
-        const SInt middle = begin + ((end - begin) / 2);
-
-        const long double alpha = static_cast<long double>(middle - begin + 1);
-        const long double beta  = static_cast<long double>(end - middle);
-#ifdef KAGEN_ENABLE_HYPER_INSTRUMENTATION
-        const auto inverse_beta_start = std::chrono::steady_clock::now();
-#endif
-
-        const long double split = boost::math::ibeta_inv(alpha, beta, NodeUniform(begin, end));
-
-#ifdef KAGEN_ENABLE_HYPER_INSTRUMENTATION
-        ++stats_.tree_nodes;
-        stats_.inverse_beta_ns += static_cast<std::uint64_t>(
-            std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - inverse_beta_start)
-                .count());
-#endif
-        const long double value = lower + ((upper - lower) * split);
+        const SInt        middle = begin + ((end - begin) / 2);
+        const long double value  = SampleNodeValue(begin, end, lower, upper);
 
         if (position == middle) {
             return value;
@@ -923,24 +904,37 @@ long double SortedUniformOrderStatistics::SampleNodeValue(
     const SInt begin, const SInt end, const long double lower, const long double upper) const {
     const SInt middle = begin + ((end - begin) / 2);
 
+    // Among the end - begin uniforms of this node, the middle one is the
+    // (middle - begin + 1)-th smallest, so its position in (lower, upper) is
+    // Beta(middle - begin + 1, end - middle) distributed.
     const long double alpha = static_cast<long double>(middle - begin + 1);
-
-    const long double beta = static_cast<long double>(end - middle);
+    const long double beta  = static_cast<long double>(end - middle);
 
 #ifdef KAGEN_ENABLE_HYPER_INSTRUMENTATION
     const auto start = std::chrono::steady_clock::now();
 #endif
 
-    const long double split = boost::math::ibeta_inv(alpha, beta, NodeUniform(begin, end));
+    // Uniforms for the (variable number of) rejection steps come from a
+    // counter-based stream keyed by the node, so every PE draws the same value.
+    const std::uint64_t node_key = NodeKey(begin, end);
+    std::uint64_t       counter  = 0;
+    auto                uniform  = [&]() {
+        const std::uint64_t bits = MixSortedUniformKey(node_key, ++counter);
+        return (static_cast<long double>(bits >> 11U) + 0.5L) * kInverseTwoTo53;
+    };
+    const long double split = SampleBeta(alpha, beta, uniform);
 
 #ifdef KAGEN_ENABLE_HYPER_INSTRUMENTATION
     ++stats_.tree_nodes;
 
-    stats_.inverse_beta_ns += static_cast<std::uint64_t>(
+    stats_.beta_sampling_ns += static_cast<std::uint64_t>(
         std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - start).count());
 #endif
 
-    return lower + ((upper - lower) * split);
+    // Keep the value strictly inside (lower, upper) so that order statistics stay distinct
+    // even if the split rounds to 0 or 1.
+    const long double value = lower + ((upper - lower) * split);
+    return std::clamp(value, std::nextafter(lower, upper), std::nextafter(upper, lower));
 }
 
 void SortedUniformOrderStatistics::FillAscendingRecursive(

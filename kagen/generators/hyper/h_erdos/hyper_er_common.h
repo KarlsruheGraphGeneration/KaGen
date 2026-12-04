@@ -32,7 +32,7 @@ using UInt128 = unsigned __int128;
 // order statistics of n independent U(0, 1) variables.
 //
 // The recursive construction samples the middle order statistic conditional
-// on its two enclosing order statistics. Randomness is keyed by the interval,
+// on its two enclosing order statistics, a scaled Beta variate. Randomness is keyed by the interval,
 // so every PE reconstructs the same value without storing or communicating the
 // complete rank vector.
 class SortedUniformOrderStatistics {
@@ -40,7 +40,7 @@ public:
     struct Stats {
         std::uint64_t lookups         = 0;
         std::uint64_t tree_nodes      = 0;
-        std::uint64_t inverse_beta_ns = 0;
+        std::uint64_t beta_sampling_ns = 0;
     };
 
     SortedUniformOrderStatistics(SInt count, std::uint64_t seed);
@@ -69,7 +69,7 @@ private:
 
     long double SampleNodeValue(SInt begin, SInt end, long double lower, long double upper) const;
 
-    long double NodeUniform(SInt begin, SInt end) const;
+    std::uint64_t NodeKey(SInt begin, SInt end) const;
 
     SInt          count_;
     std::uint64_t seed_;

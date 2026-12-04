@@ -238,7 +238,7 @@ void HyperCIGAM<BigInt>::FinalizeCSR([[maybe_unused]] MPI_Comm comm) {
         rank_value_calls_,
         rank_stats.lookups,
         rank_stats.tree_nodes,
-        rank_stats.inverse_beta_ns,
+        rank_stats.beta_sampling_ns,
     };
     std::uint64_t global_sum_values[4] = {};
 
@@ -270,9 +270,9 @@ void HyperCIGAM<BigInt>::FinalizeCSR([[maybe_unused]] MPI_Comm comm) {
                   << " rank_value_calls_sum=" << global_sum_values[0]
                   << " order_statistic_lookups_sum=" << global_sum_values[1]
                   << " tree_nodes_sum=" << global_sum_values[2] << " nodes_per_lookup=" << nodes_per_lookup
-                  << " inverse_beta_time_sum_s="
+                  << " beta_sampling_time_sum_s="
                   << static_cast<long double>(global_sum_values[3]) * kNanosecondsToSeconds
-                  << " inverse_beta_ns_per_node=" << ns_per_tree_node
+                  << " beta_sampling_ns_per_node=" << ns_per_tree_node
                   << " model_init_time_max_s=" << static_cast<long double>(global_max_values[0]) * kNanosecondsToSeconds
                   << " layer_init_time_max_s=" << static_cast<long double>(global_max_values[1]) * kNanosecondsToSeconds
                   << " rank_init_time_max_s=" << static_cast<long double>(global_max_values[2]) * kNanosecondsToSeconds
