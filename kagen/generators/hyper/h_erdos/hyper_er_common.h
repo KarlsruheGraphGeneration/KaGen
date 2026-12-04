@@ -5,11 +5,11 @@
 #include "kagen/hypergraph/hypergraph_utils.h"
 #include "kagen/kagen.h"
 #include "kagen/sampling/hash.hpp"
+#include "kagen/tools/big_integer.h"
 #include "kagen/tools/flat_hash_set.h"
 #include "kagen/tools/mersenne.h"
 #include "kagen/tools/rng_wrapper.h"
 
-#include <boost/multiprecision/cpp_int.hpp>
 
 #include <algorithm>
 #include <cassert>
@@ -79,7 +79,7 @@ private:
     mutable Stats stats_;
 };
 
-using CountInt         = boost::multiprecision::cpp_int;
+using CountInt         = BigInteger;
 using FloydScratchSet  = FlatHashSet64;
 using HyperedgeSeenSet = FlatHashSet64;
 
@@ -1280,9 +1280,9 @@ inline long double ApproximateCountIntRatio(const CountInt& numerator, const Cou
 
     constexpr unsigned kRetainedBits = 63;
 
-    const unsigned numerator_bits = boost::multiprecision::msb(numerator) + 1;
+    const unsigned numerator_bits = msb(numerator) + 1;
 
-    const unsigned denominator_bits = boost::multiprecision::msb(denominator) + 1;
+    const unsigned denominator_bits = msb(denominator) + 1;
 
     const unsigned numerator_shift = numerator_bits > kRetainedBits ? numerator_bits - kRetainedBits : 0;
 
@@ -1334,8 +1334,8 @@ inline double CountIntRatioToDouble(const CountInt& numerator, const CountInt& d
 
     // numerator / denominator lies in (2^(a-b-1), 2^(a-b+1)) for a = msb(numerator), b = msb(denominator),
     // so scaling by 2^(b-a+63) puts the quotient in (2^62, 2^64).
-    const unsigned shift = static_cast<unsigned>(boost::multiprecision::msb(denominator))
-                           - static_cast<unsigned>(boost::multiprecision::msb(numerator)) + 63U;
+    const unsigned shift = static_cast<unsigned>(msb(denominator))
+                           - static_cast<unsigned>(msb(numerator)) + 63U;
 
     const CountInt scaled = numerator << shift;
 
@@ -1678,7 +1678,7 @@ inline long double LogPositiveCountIntApprox(const CountInt& value) {
 
     constexpr unsigned kRetainedBits = 64;
 
-    const unsigned bit_count = boost::multiprecision::msb(value) + 1;
+    const unsigned bit_count = msb(value) + 1;
     const unsigned shift     = bit_count > kRetainedBits ? bit_count - kRetainedBits : 0;
 
     const std::uint64_t top = (value >> shift).convert_to<std::uint64_t>();
@@ -1810,7 +1810,7 @@ inline long double TransformCountIntToLongDoubleFast(const CountInt& value) {
 
     constexpr unsigned kRetainedBits = std::numeric_limits<long double>::digits;
 
-    const unsigned bit_count = boost::multiprecision::msb(value) + 1;
+    const unsigned bit_count = msb(value) + 1;
 
     const unsigned shift = bit_count > kRetainedBits ? bit_count - kRetainedBits : 0;
 

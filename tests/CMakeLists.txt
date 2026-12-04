@@ -96,6 +96,10 @@ kagen_add_test(test_flat_hash_set
         FILES utils/flat_hash_set_test.cpp
         CORES 1)
 
+kagen_add_test(test_big_integer
+        FILES utils/big_integer_test.cpp
+        CORES 1)
+
 kagen_add_test(test_redistribute_edges
         FILES postprocessor/redistribute_edges_test.cpp
         CORES 1 2 4)
