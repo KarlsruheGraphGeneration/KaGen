@@ -147,8 +147,8 @@ public:
             return {const_iterator(this, slots_.size()), inserted};
         }
 
-        if (CapacityFor(size_ + 1) > slots_.size()) {
-            Rehash(std::max(CapacityFor(size_ + 1), slots_.size() * 2));
+        if (2 * (size_ + 1) > slots_.size()) {
+            Rehash(std::max(kMinCapacity, slots_.size() * 2));
         }
 
         const std::size_t mask = slots_.size() - 1;

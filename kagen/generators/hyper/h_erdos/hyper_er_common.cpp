@@ -312,6 +312,8 @@ void FloydSampleInto(
 
     scratch.reserve(static_cast<std::size_t>(sample_size));
 
+    out.reserve(offset + static_cast<std::size_t>(sample_size));
+
     const SInt start = universe_size - sample_size;
 
     for (SInt j = start; j < universe_size; ++j) {
@@ -323,12 +325,12 @@ void FloydSampleInto(
 
         const SInt fallback = universe_offset + j;
 
-        scratch.insert(scratch.contains(candidate) ? fallback : candidate);
+        // Floyd's algorithm adds a new element in every step (the fallback j is
+        // never in the set yet), so the sample can be collected directly.
+        const SInt selected = scratch.contains(candidate) ? fallback : candidate;
+        scratch.insert(selected);
+        out.push_back(selected);
     }
-
-    out.reserve(offset + scratch.size());
-
-    out.insert(out.end(), scratch.begin(), scratch.end());
 
     std::sort(out.begin() + offset, out.end());
 }
