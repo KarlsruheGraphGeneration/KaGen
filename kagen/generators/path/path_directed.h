@@ -3,7 +3,6 @@
 #include "kagen/context.h"
 #include "kagen/generators/generator.h"
 #include "kagen/kagen.h"
-#include "kagen/tools/rng_wrapper.h"
 
 namespace kagen {
 class PathDirectedFactory : public GeneratorFactory {
@@ -12,6 +11,9 @@ public:
 
     std::unique_ptr<Generator> Create(const PGeneratorConfig& config, PEID rank, PEID size) const final;
 };
+
+//! Edge probability of the directed path; p == 0 (not set) keeps every edge.
+LPFloat PathEdgeProbability(const PGeneratorConfig& config);
 
 class PathDirected : public virtual Generator, private EdgeListOnlyGenerator {
 public:
@@ -28,7 +30,5 @@ private:
 
     PEID rank_;
     PEID size_;
-
-    RNGWrapper<> rng_;
 };
 } // namespace kagen
