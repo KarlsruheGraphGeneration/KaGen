@@ -38,6 +38,11 @@ endfunction ()
 ### Add unit tests
 ###
 
+# Grid Graph Generators
+kagen_add_test(test_grid_parameters
+    FILES grid/grid_parameters_test.cpp
+    CORES 1)
+
 # Path Graph Generator
 kagen_add_test(test_path_generator
     FILES path/general_path_generator_test.cpp
