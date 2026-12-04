@@ -469,6 +469,38 @@ CountInt BinomialExact(SInt n, SInt k);
 
 CountInt MinRangeMassExact(SInt begin, SInt end, SInt n, SInt k);
 
+/*
+ * Hybrid counts (PGeneratorConfig::hybrid_counts).
+ *
+ * A count of possible hyperedges is kept exact (CountInt) while it is below
+ * 2^126, which covers every case in which exactness changes a sampling
+ * decision. Larger counts are represented only by their natural logarithm,
+ * computed without cancellation, because above 2^64 they feed nothing but
+ * probabilities and Poisson means.
+ */
+constexpr long double kHybridExactLogLimit = 126.0L * 0.693147180559945309417232121458176568L;
+
+//! log C(n, k) as a sum of min(k, n - k) terms; relative error about k * 1e-19.
+long double LogBinomialAccurate(SInt n, SInt k);
+
+//! log(C(a, q) - C(b, q)) for b < a, via the ratio C(b, q) / C(a, q) and expm1.
+long double LogBinomialDifferenceAccurate(SInt a, SInt b, SInt q);
+
+struct HybridCount {
+    bool        exact = true;
+    CountInt    value = 0;                                             // valid if exact
+    long double log   = -std::numeric_limits<long double>::infinity(); // valid if !exact
+};
+
+//! C(a, q) - C(b, q), where C(b, q) counts as zero for b < q.
+HybridCount HybridBinomialDifference(SInt a, SInt b, SInt q);
+
+//! C(n, k) as a hybrid count.
+HybridCount HybridBinomial(SInt n, SInt k);
+
+//! Hybrid counterpart of MinRangeMassExact.
+HybridCount HybridMinRangeMass(SInt begin, SInt end, SInt n, SInt k);
+
 bool MinRangeMassDefinitelyExceedsSInt(SInt begin, SInt end, SInt n, SInt k);
 
 long double MersenneUniform01(Mersenne& mersenne);
@@ -1819,18 +1851,15 @@ inline long double TransformCountIntToLongDoubleFast(const CountInt& value) {
     return std::ldexp(static_cast<long double>(top), static_cast<int>(shift));
 }
 
+/*
+ * Corrected-Poisson sampler for Binomial(N, p) with huge N and small p, given
+ * N as a long double and log(N). Shared by the exact path (N converted from a
+ * CountInt) and the hybrid path (N known only through its logarithm).
+ */
 template <typename RNG>
-SInt GenerateHugeBinomialCorrectedPoisson(
-    const CountInt& population, const long double log_population, const long double log_probability, RNG& rng,
+SInt GenerateBinomialCorrectedPoissonFromLog(
+    const long double population_ld, const long double log_population, const long double log_probability, RNG& rng,
     const SInt seed, const char* error_context) {
-    if (population < 0) {
-        throw ConfigurationError(std::string(error_context) + " binomial population must be nonnegative");
-    }
-
-    if (population == 0) {
-        return 0;
-    }
-
     if (!std::isfinite(log_probability)) {
         if (log_probability == -std::numeric_limits<long double>::infinity()) {
             return 0;
@@ -1840,16 +1869,8 @@ SInt GenerateHugeBinomialCorrectedPoisson(
     }
 
     if (log_probability >= 0.0L) {
-        // p >= 1. CIGAM validation should normally prevent p > 1.
-        if (log_probability > 0.0L) {
-            throw ConfigurationError(std::string(error_context) + " binomial probability exceeds one");
-        }
-
-        if (population > CountInt(std::numeric_limits<SInt>::max())) {
-            throw ConfigurationError(std::string(error_context) + " binomial result exceeds SInt");
-        }
-
-        return population.convert_to<SInt>();
+        throw ConfigurationError(
+            std::string(error_context) + " binomial probability must be below one for huge populations");
     }
 
     /*
@@ -1889,8 +1910,6 @@ SInt GenerateHugeBinomialCorrectedPoisson(
      * binomial mean agree despite the proposal_mean being rounded to
      * binary64 for GeneratePoisson().
      */
-    const long double population_ld = TransformCountIntToLongDoubleFast(population);
-
     if (!std::isfinite(population_ld) || population_ld <= 0.0L) {
         throw ConfigurationError(std::string(error_context) + " population cannot be represented as long double");
     }
@@ -1975,6 +1994,45 @@ SInt GenerateHugeBinomialCorrectedPoisson(
     }
 
     throw ConfigurationError(std::string(error_context) + " corrected-Poisson binomial sampler exceeded attempt limit");
+}
+
+template <typename RNG>
+SInt GenerateHugeBinomialCorrectedPoisson(
+    const CountInt& population, const long double log_population, const long double log_probability, RNG& rng,
+    const SInt seed, const char* error_context) {
+    if (population < 0) {
+        throw ConfigurationError(std::string(error_context) + " binomial population must be nonnegative");
+    }
+
+    if (population == 0) {
+        return 0;
+    }
+
+    if (!std::isfinite(log_probability)) {
+        if (log_probability == -std::numeric_limits<long double>::infinity()) {
+            return 0;
+        }
+
+        throw ConfigurationError(std::string(error_context) + " invalid log probability");
+    }
+
+    if (log_probability >= 0.0L) {
+        // p >= 1. CIGAM validation should normally prevent p > 1.
+        if (log_probability > 0.0L) {
+            throw ConfigurationError(std::string(error_context) + " binomial probability exceeds one");
+        }
+
+        if (population > CountInt(std::numeric_limits<SInt>::max())) {
+            throw ConfigurationError(std::string(error_context) + " binomial result exceeds SInt");
+        }
+
+        return population.convert_to<SInt>();
+    }
+
+    const long double population_ld = TransformCountIntToLongDoubleFast(population);
+
+    return GenerateBinomialCorrectedPoissonFromLog(
+        population_ld, log_population, log_probability, rng, seed, error_context);
 }
 
 inline std::pair<CountInt, CountInt> CorrectedHypergeometricAcceptanceRatio(
@@ -2426,6 +2484,9 @@ struct FixedCountLocalRange {
 struct MinimumPartitionLocalCount {
     SInt     local_m          = 0;
     CountInt local_population = 0;
+    // False when hybrid counts left the population above 2^126; then it is not
+    // materialized and the density check passes trivially.
+    bool population_known = true;
 };
 
 class ExactFixedCountHyperedgeGenerator {
@@ -2450,6 +2511,11 @@ private:
     MinimumPartitionLocalCount ComputeLocalCountRecursive(
         SInt hyperedge_size, SInt rank_begin, SInt rank_end, SInt target_rank, SInt min_begin, SInt min_end,
         const CountInt& population, SInt draws, SInt level);
+    // Hybrid counts: the same split for populations above 2^126, driven by
+    // accurate logarithms; hands over to the exact recursion once a child fits.
+    MinimumPartitionLocalCount ComputeLocalCountLogRecursive(
+        SInt hyperedge_size, SInt rank_begin, SInt rank_end, SInt target_rank, SInt min_begin, SInt min_end, SInt draws,
+        SInt level);
 
     double SplitProbability(const CountInt& child_population, const CountInt& parent_population) const;
 

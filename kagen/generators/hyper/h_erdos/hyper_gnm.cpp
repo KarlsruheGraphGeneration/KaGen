@@ -25,6 +25,10 @@ void ValidateHGNMConfig(const PGeneratorConfig& config) {
         throw ConfigurationError("HGNM requires n > 0");
     }
 
+    if (config.hybrid_counts && config.approx) {
+        throw ConfigurationError("hybrid counts apply to exact generation, not approx");
+    }
+
     if (config.m == 0) {
         throw ConfigurationError("HGNM requires m > 0");
     }

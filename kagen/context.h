@@ -246,6 +246,9 @@ struct PGeneratorConfig {
     double                   edge_budget             = 0.0;
     double                   size_decay              = 0.0;
     bool                     approx                  = false;
+    // Exact-style Erdos-Renyi modes: keep counts exact (CountInt) while they fit comfortably in 128 bits and use
+    // accurate logarithms beyond that (hgnm, hgnp exact; CIGAM exact and paper).
+    bool                     hybrid_counts           = false;
     bool                     size_dist_deterministic = false;
     bool                     allow_duplicates        = false;
 

@@ -282,8 +282,17 @@ void SetupCommandLineArguments(CLI::App& app, PGeneratorConfig& config) {
 
     auto add_approximation_options = [&](CLI::App* cmd) {
         auto* group = cmd->add_option_group("Approximation");
-        group->add_flag("--approx", config.approx, "Use approximate generation");
+        auto* approx = group->add_flag("--approx", config.approx, "Use approximate generation");
         group->add_flag("--exact", [&config](auto) { config.approx = false; }, "Use exact generation");
+        group
+            ->add_flag(
+                "--hybrid",
+                [&config](auto) {
+                    config.approx        = false;
+                    config.hybrid_counts = true;
+                },
+                "Use exact generation with exact counts below 2^126 and accurate logarithms above")
+            ->excludes(approx);
         group->silent();
     };
 
@@ -672,6 +681,10 @@ For hypergraphs, checks incidence arrays, vertex IDs, duplicate pins and model-s
   - exact:  deterministic quantile ranks with binomial block counts
   - approx: deterministic quantile ranks with Poissonized range counts)")
             ->capture_default_str();
+
+        mode_group->add_flag(
+            "--hybrid", config.hybrid_counts,
+            "exact and paper modes: exact counts below 2^126, accurate logarithms above");
 
         mode_group->silent();
 

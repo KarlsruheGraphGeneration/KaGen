@@ -133,6 +133,10 @@ kagen_add_test(test_hypergraph_validator
     FILES hypergraph/validator_test.cpp
     CORES 1 2 3 4)
 
+kagen_add_test(test_hybrid_counts
+    FILES hypergraph/hybrid_counts_test.cpp
+    CORES 1 2 4)
+
 kagen_add_test(test_hgnm
     FILES hypergraph/hgnm_test.cpp
     CORES 1 2 3 4)

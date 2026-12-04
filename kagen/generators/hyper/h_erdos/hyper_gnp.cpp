@@ -23,6 +23,9 @@ namespace kagen {
 PGeneratorConfig
 HyperGNPFactory::NormalizeParameters(PGeneratorConfig config, PEID rank, PEID size, bool output) const {
     config = GeneratorFactory::NormalizeParameters(std::move(config), rank, size, output);
+    if (config.hybrid_counts && config.approx) {
+        throw ConfigurationError("hybrid counts apply to exact generation, not approx");
+    }
 
     const auto& sizes = config.cigam_sizes;
     if (sizes.empty()) {
@@ -552,26 +555,12 @@ SInt HyperGNP::SampleExactEdgeCountNative(const SInt population, const double pr
     return rng_.GenerateBinomial(seed, population, probability);
 }
 
-SInt HyperGNP::SampleExactEdgeCountHuge(const CountInt& exact_population, const double probability, const SInt seed) {
-    if (exact_population <= 0 || probability <= 0.0) {
-        return 0;
-    }
-
-    if (exact_population <= std::numeric_limits<SInt>::max()) {
-        return SampleExactEdgeCountNative(exact_population.convert_to<SInt>(), probability, seed);
-    }
-
+SInt HyperGNP::SampleEdgeCountFromLog(
+    const long double population, const long double log_population, const double probability, const SInt seed) {
     if (probability >= 1.0) {
         throw ConfigurationError("HGNP local population with p=1 does not fit in SInt");
     }
 
-    const long double population = exact_population.convert_to<long double>();
-
-    if (!std::isfinite(population) || population <= 0.0L) {
-        throw ConfigurationError("HGNP population cannot be represented as long double");
-    }
-
-    const long double log_population = std::log(population);
     const long double log_lambda     = log_population + std::log(static_cast<long double>(probability));
 
     // Keep the rest of the existing rejection sampler.
@@ -607,7 +596,7 @@ SInt HyperGNP::SampleExactEdgeCountHuge(const CountInt& exact_population, const 
                           ? std::numeric_limits<SInt>::max()
                           : static_cast<SInt>(std::floor(lambda_ld));
 
-    if (CountInt(mode) > exact_population) {
+    if (static_cast<long double>(mode) > population) {
         throw ConfigurationError("HGNP binomial correction mode exceeds population");
     }
 
@@ -626,7 +615,7 @@ SInt HyperGNP::SampleExactEdgeCountHuge(const CountInt& exact_population, const 
          * This is practically impossible in the sparse regime,
          * but the condition is required for correctness.
          */
-        if (CountInt(value) > exact_population) {
+        if (static_cast<long double>(value) > population) {
             continue;
         }
 
@@ -658,6 +647,30 @@ SInt HyperGNP::SampleExactEdgeCountHuge(const CountInt& exact_population, const 
         "exceeded its attempt limit");
 }
 
+SInt HyperGNP::SampleExactEdgeCountHuge(const CountInt& exact_population, const double probability, const SInt seed) {
+    if (exact_population <= 0 || probability <= 0.0) {
+        return 0;
+    }
+
+    if (exact_population <= std::numeric_limits<SInt>::max()) {
+        return SampleExactEdgeCountNative(exact_population.convert_to<SInt>(), probability, seed);
+    }
+
+    if (probability >= 1.0) {
+        throw ConfigurationError("HGNP local population with p=1 does not fit in SInt");
+    }
+
+    const long double population = exact_population.convert_to<long double>();
+
+    if (!std::isfinite(population) || population <= 0.0L) {
+        throw ConfigurationError("HGNP population cannot be represented as long double");
+    }
+
+    const long double log_population = std::log(population);
+
+    return SampleEdgeCountFromLog(population, log_population, probability, seed);
+}
+
 void HyperGNP::PrepareSampledExactPlan(HGNPSizePlan& entry, const double probability) {
     const SInt k = entry.hyperedge_size;
 
@@ -669,6 +682,16 @@ void HyperGNP::PrepareSampledExactPlan(HGNPSizePlan& entry, const double probabi
 
     if (min_begin >= min_end || probability <= 0.0) {
         return;
+    }
+
+    if (config_.hybrid_counts) {
+        const HybridCount hybrid_population = HybridMinRangeMass(min_begin, min_end, config_.n, k);
+        if (!hybrid_population.exact) {
+            entry.range.local_m = SampleEdgeCountFromLog(
+                std::exp(hybrid_population.log), hybrid_population.log, probability,
+                LocalCountSeed(k, entry.partition_id));
+            return;
+        }
     }
 
     CountInt local_population;
@@ -711,6 +734,18 @@ void HyperGNP::PrepareUnderflowExactPlan(HGNPSizePlan& entry, const double expec
 
     if (min_begin >= min_end || expected_count <= 0.0) {
         return;
+    }
+
+    if (config_.hybrid_counts) {
+        const HybridCount hybrid_population = HybridMinRangeMass(min_begin, min_end, config_.n, k);
+        if (!hybrid_population.exact) {
+            const long double log_lambda = hybrid_population.log + std::log(static_cast<long double>(expected_count))
+                                           - LogBinomialAccurate(config_.n, k);
+            const double lambda = static_cast<double>(std::exp(log_lambda));
+            entry.range.local_m =
+                lambda > 0.0 ? rng_.GeneratePoisson(LocalCountSeed(k, entry.partition_id), lambda) : 0;
+            return;
+        }
     }
 
     const CountInt local_population = MinRangeMassExact(min_begin, min_end, config_.n, k);

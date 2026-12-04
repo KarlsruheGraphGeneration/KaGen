@@ -206,6 +206,82 @@ CountInt MinRangeMassExact(const SInt begin, const SInt end, const SInt n, const
     return a - b;
 }
 
+long double LogBinomialAccurate(const SInt n, const SInt k) {
+    if (k > n) {
+        return -std::numeric_limits<long double>::infinity();
+    }
+
+    const SInt kk = std::min(k, n - k);
+
+    long double result = 0.0L;
+    for (SInt i = 1; i <= kk; ++i) {
+        result += std::log(static_cast<long double>(n - kk + i) / static_cast<long double>(i));
+    }
+
+    return result;
+}
+
+long double LogBinomialDifferenceAccurate(const SInt a, const SInt b, const SInt q) {
+    if (a <= b || a < q) {
+        return -std::numeric_limits<long double>::infinity();
+    }
+
+    const long double log_a = LogBinomialAccurate(a, q);
+
+    if (b < q) {
+        return log_a;
+    }
+
+    // log(C(b, q) / C(a, q)) = sum_i log(1 - (a - b) / (a - q + i)), i = 1..q.
+    const long double gap       = static_cast<long double>(a - b);
+    long double       log_ratio = 0.0L;
+    for (SInt i = 1; i <= q; ++i) {
+        log_ratio += std::log1pl(-gap / static_cast<long double>(a - q + i));
+    }
+
+    const long double one_minus_ratio = -std::expm1l(log_ratio);
+    if (one_minus_ratio <= 0.0L) {
+        return -std::numeric_limits<long double>::infinity();
+    }
+
+    return log_a + std::log(one_minus_ratio);
+}
+
+HybridCount HybridBinomialDifference(const SInt a, const SInt b, const SInt q) {
+    if (a <= b || a < q) {
+        return {};
+    }
+
+    // C(a, q) bounds the difference: below the limit, compute it exactly as the exact modes do.
+    if (LogBinomialAccurate(a, q) < kHybridExactLogLimit) {
+        const CountInt upper = BinomialExact(a, q);
+        const CountInt lower = b >= q ? BinomialExact(b, q) : CountInt(0);
+        return {.exact = true, .value = upper - lower};
+    }
+
+    return {.exact = false, .log = LogBinomialDifferenceAccurate(a, b, q)};
+}
+
+HybridCount HybridBinomial(const SInt n, const SInt k) {
+    if (k > n) {
+        return {};
+    }
+
+    if (LogBinomialAccurate(n, k) < kHybridExactLogLimit) {
+        return {.exact = true, .value = BinomialExact(n, k)};
+    }
+
+    return {.exact = false, .log = LogBinomialAccurate(n, k)};
+}
+
+HybridCount HybridMinRangeMass(const SInt begin, const SInt end, const SInt n, const SInt k) {
+    if (begin >= end) {
+        return {};
+    }
+
+    return HybridBinomialDifference(n - begin, n - end, k);
+}
+
 long double
 MinRangeMassApproxCached(const SInt begin, const SInt end, const SInt n, const SInt k, LogBinomCache& cache) {
     if (begin >= end) {
@@ -494,6 +570,24 @@ double ExactFixedCountHyperedgeGenerator::SplitProbability(
 
 MinimumPartitionLocalCount
 ExactFixedCountHyperedgeGenerator::ComputeLocalCount(const SInt hyperedge_size, const SInt global_m) {
+    if (config_.hybrid_counts) {
+        const HybridCount total = HybridBinomial(config_.n, hyperedge_size);
+
+        if (!total.exact) {
+            // Above 2^126 the population exceeds every possible m, so the size check passes.
+            if (num_partitions_ <= 0) {
+                throw ConfigurationError(
+                    "Minimum-partition fixed-count generation requires at least one partition (chunk)");
+            }
+            if (num_partitions_ == 1) {
+                return {.local_m = global_m, .population_known = false};
+            }
+            const SInt num_minima = config_.n - hyperedge_size + 1;
+            return ComputeLocalCountLogRecursive(
+                hyperedge_size, 0, num_partitions_, partition_id_, 0, num_minima, global_m, 0);
+        }
+    }
+
     const CountInt total_population = BinomialExact(config_.n, hyperedge_size);
 
     if (CountInt(global_m) > total_population) {
@@ -581,6 +675,64 @@ MinimumPartitionLocalCount ExactFixedCountHyperedgeGenerator::ComputeLocalCountR
         hyperedge_size, rank_mid, rank_end, target_rank, min_mid, min_end, right_population, right_draws, level + 1);
 }
 
+MinimumPartitionLocalCount ExactFixedCountHyperedgeGenerator::ComputeLocalCountLogRecursive(
+    const SInt hyperedge_size, const SInt rank_begin, const SInt rank_end, const SInt target_rank, const SInt min_begin,
+    const SInt min_end, const SInt draws, const SInt level) {
+    if (rank_end - rank_begin == 1) {
+        return {.local_m = draws, .population_known = false};
+    }
+
+    const SInt rank_mid = rank_begin + ((rank_end - rank_begin) / 2);
+    const SInt min_mid  = FindMinBoundaryByMass(config_.n, hyperedge_size, rank_mid, num_partitions_);
+
+    const long double log_left =
+        LogBinomialDifferenceAccurate(config_.n - min_begin, config_.n - min_mid, hyperedge_size);
+    const long double log_right =
+        LogBinomialDifferenceAccurate(config_.n - min_mid, config_.n - min_end, hyperedge_size);
+
+    SInt left_draws = 0;
+    if (draws != 0) {
+        // p = left / (left + right), from the two child logarithms directly.
+        const long double log_odds    = log_right - log_left;
+        const double      probability = log_left == -std::numeric_limits<long double>::infinity()
+                                            ? 0.0
+                                            : static_cast<double>(1.0L / (1.0L + std::exp(log_odds)));
+        const SInt        seed        = RankSplitSeed(hyperedge_size, rank_begin, rank_end, level);
+        left_draws                    = rng_.GenerateBinomial(seed, draws, probability);
+
+        // Keep the draw feasible when a child is small (exact clamp, as in the exact recursion).
+        if (log_left < kHybridExactLogLimit) {
+            const CountInt left_population = MinRangeMassExact(min_begin, min_mid, config_.n, hyperedge_size);
+            if (CountInt(left_draws) > left_population) {
+                left_draws = left_population.convert_to<SInt>();
+            }
+        }
+        if (log_right < kHybridExactLogLimit) {
+            const CountInt right_population = MinRangeMassExact(min_mid, min_end, config_.n, hyperedge_size);
+            if (CountInt(draws - left_draws) > right_population) {
+                left_draws = draws - right_population.convert_to<SInt>();
+            }
+        }
+    }
+
+    const bool        go_left   = target_rank < rank_mid;
+    const SInt        child_m   = go_left ? left_draws : draws - left_draws;
+    const SInt        child_lo  = go_left ? min_begin : min_mid;
+    const SInt        child_hi  = go_left ? min_mid : min_end;
+    const SInt        rank_lo   = go_left ? rank_begin : rank_mid;
+    const SInt        rank_hi   = go_left ? rank_mid : rank_end;
+    const long double child_log = go_left ? log_left : log_right;
+
+    if (child_log < kHybridExactLogLimit) {
+        const CountInt child_population = MinRangeMassExact(child_lo, child_hi, config_.n, hyperedge_size);
+        return ComputeLocalCountRecursive(
+            hyperedge_size, rank_lo, rank_hi, target_rank, child_lo, child_hi, child_population, child_m, level + 1);
+    }
+
+    return ComputeLocalCountLogRecursive(
+        hyperedge_size, rank_lo, rank_hi, target_rank, child_lo, child_hi, child_m, level + 1);
+}
+
 void ExactFixedCountHyperedgeGenerator::ValidateExactSparseDensity(
     const SInt local_m, const CountInt& local_population) const {
     if (CountInt(local_m) > local_population) {
@@ -631,7 +783,9 @@ ExactFixedCountHyperedgeGenerator::PrepareLocalRange(const SInt hyperedge_size, 
     const MinimumPartitionLocalCount local = ComputeLocalCount(hyperedge_size, global_m);
 
     ValidateDuplicateCheckingIsFeasible(local.local_m);
-    ValidateExactSparseDensity(local.local_m, local.local_population);
+    if (local.population_known) {
+        ValidateExactSparseDensity(local.local_m, local.local_population);
+    }
 
     return {
         .min_begin = min_begin,

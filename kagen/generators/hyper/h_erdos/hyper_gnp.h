@@ -57,6 +57,8 @@ public:
 private:
     SInt                      SampleExactEdgeCountNative(SInt population, double probability, SInt seed);
     SInt                      SampleExactEdgeCountHuge(const CountInt& exact_population, double probability, SInt seed);
+    // Corrected-Poisson draw of Binomial(N, p) for N above 2^64, given N and log(N).
+    SInt SampleEdgeCountFromLog(long double population, long double log_population, double probability, SInt seed);
     std::vector<HGNPSizePlan> BuildGenerationPlan(SInt lower_bound, SInt upper_bound);
     SInt                      SampleExactEdgeCount(const CountInt& population, double probability, SInt seed);
     bool         AppendSizePlanIfNeeded(SInt hyperedge_size, SInt lower_bound, std::vector<HGNPSizePlan>& plan);

@@ -627,6 +627,10 @@ PGeneratorConfig CreateConfigFromString(const std::string& options_str, PGenerat
             read({"fixed_radius"}, config.r, parse_float) || options.count("r") || options.count("radius");
         read({"allow_duplicate_hyperedges", "allow_duplicates"}, config.allow_duplicates, parse_bool);
         read({"approx"}, config.approx, parse_bool);
+        read({"hybrid", "hybrid_counts"}, config.hybrid_counts, parse_bool);
+        if (config.hybrid_counts && config.approx) {
+            throw std::invalid_argument("conflicting hybrid and approx options");
+        }
         if (options.count("exact")) {
             if (options.count("approx"))
                 throw std::invalid_argument("conflicting exact and approx options");

@@ -14,6 +14,9 @@ namespace kagen {
 PGeneratorConfig
 HyperCIGAMFactory::NormalizeParameters(PGeneratorConfig config, PEID rank, PEID size, bool output) const {
     config = GeneratorFactory::NormalizeParameters(std::move(config), rank, size, output);
+    if (config.hybrid_counts && config.cigam_mode == CIGAMMode::APPROX) {
+        throw ConfigurationError("hybrid counts apply to the exact and paper CIGAM modes, not approx");
+    }
     // The edge budget is normalized by a sum over all ranks, which virtual chunks cannot form.
     if (config.edge_budget > 0.0) {
         config.external.refuse_external_mode = true;
@@ -593,17 +596,28 @@ void HyperCIGAM::GenerateBoundedBlock(const SInt k, const SInt i, const SInt lay
 
     const long double log_block_size = LogBlockSize(k, i, j_min, j_max, binom_cache);
 
-    const CountInt block_population = ExactBlockPopulation(k, i, j_min, j_max);
-
-    if (block_population == 0) {
-        return;
-    }
-
     const long double log_p = LogProbabilityForDominant(i, layer) + log_edge_scaling_by_size_.at(k);
 
     const SInt count_seed = BlockCountSeed(k, i, layer);
 
-    const SInt local_m = GenerateBinomialHybrid(block_population, log_block_size, log_p, rng_, count_seed, "CIGAM");
+    SInt local_m = 0;
+
+    const HybridCount hybrid_population =
+        config_.hybrid_counts ? HybridBinomialDifference(j_max - i, j_min - i - 1, k - 1) : HybridCount{};
+
+    if (config_.hybrid_counts && !hybrid_population.exact) {
+        local_m = GenerateBinomialCorrectedPoissonFromLog(
+            std::exp(hybrid_population.log), hybrid_population.log, log_p, rng_, count_seed, "CIGAM");
+    } else {
+        const CountInt block_population =
+            config_.hybrid_counts ? hybrid_population.value : ExactBlockPopulation(k, i, j_min, j_max);
+
+        if (block_population == 0) {
+            return;
+        }
+
+        local_m = GenerateBinomialHybrid(block_population, log_block_size, log_p, rng_, count_seed, "CIGAM");
+    }
 
     if (local_m == 0) {
         return;
@@ -1324,26 +1338,43 @@ std::vector<SInt> HyperCIGAM::SamplePythonBlockHyperedge(
 void HyperCIGAM::GeneratePythonBlock(
     const SInt k, const SInt dominant, const SInt layer, const SInt j_min, const SInt j_max,
     const PythonReferenceRanks& ranks) {
-    const CountInt population = PythonBlockPopulation(k, dominant, j_min, j_max);
-
-    if (population == 0) {
-        return;
-    }
-
     const long double log_probability =
         (-2.0L + ranks.rank[dominant]) * std::log(static_cast<long double>(config_.cigam_c[layer]));
 
     const SInt count_seed = PythonBlockCountSeed(k, dominant, layer);
 
-    const SInt block_count =
-        GenerateBinomialHybrid(population, log_probability, rng_, count_seed, "Python-reference CIGAM");
+    SInt        block_count          = 0;
+    long double block_log_population = 0.0L;
+
+    const HybridCount hybrid_population = config_.hybrid_counts && j_min <= j_max
+                                              ? HybridBinomialDifference(j_max - dominant, j_min - dominant - 1, k - 1)
+                                              : HybridCount{};
+
+    if (config_.hybrid_counts && !hybrid_population.exact) {
+        // Above 2^126 the population exceeds any feasible block count.
+        block_count = GenerateBinomialCorrectedPoissonFromLog(
+            std::exp(hybrid_population.log), hybrid_population.log, log_probability, rng_, count_seed,
+            "Python-reference CIGAM");
+        block_log_population = hybrid_population.log;
+    } else {
+        const CountInt population =
+            config_.hybrid_counts ? hybrid_population.value : PythonBlockPopulation(k, dominant, j_min, j_max);
+
+        if (population == 0) {
+            return;
+        }
+
+        block_count = GenerateBinomialHybrid(population, log_probability, rng_, count_seed, "Python-reference CIGAM");
+
+        if (CountInt(block_count) > population) {
+            throw ConfigurationError("CIGAM block count exceeds block population");
+        }
+
+        block_log_population = std::log(population.convert_to<long double>());
+    }
 
     if (block_count == 0) {
         return;
-    }
-
-    if (CountInt(block_count) > population) {
-        throw ConfigurationError("CIGAM block count exceeds block population");
     }
 
     mersenne_.RandomInit(PythonBlockEdgeSeed(k, dominant, layer));
@@ -1387,8 +1418,6 @@ void HyperCIGAM::GeneratePythonBlock(
         pending_duplicate_rejections = 0;
         pending_event_start          = std::chrono::steady_clock::now();
     }
-
-    const long double block_log_population = std::log(population.convert_to<long double>());
 
     for (const auto& [rank_positions, debug_data]: selected_rank_positions) {
         std::vector<SInt> original_pins;
