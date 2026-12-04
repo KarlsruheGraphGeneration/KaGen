@@ -36,6 +36,11 @@ struct HashMap {
 
     void set_empty_key(Key) {}
 
+    //! Like dense_hash_map::resize: room for at least `hint` elements without rehashing.
+    void resize(size_type hint) {
+        map.reserve(hint);
+    }
+
     //
     // Iterators
     //

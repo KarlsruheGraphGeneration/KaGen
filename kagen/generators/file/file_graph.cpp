@@ -4,8 +4,26 @@
 #include "kagen/tools/converter.h"
 
 namespace kagen {
+PGeneratorConfig
+FileGraphFactory::NormalizeParameters(PGeneratorConfig config, PEID rank, PEID size, bool output) const {
+    config               = GeneratorFactory::NormalizeParameters(std::move(config), rank, size, output);
+    config.is_hypergraph = ProbeInput(config.input_graph, config.is_hypergraph, rank, size);
+    return config;
+}
+
 std::unique_ptr<Generator> FileGraphFactory::Create(const PGeneratorConfig& config, PEID rank, PEID size) const {
+    if (config.is_hypergraph) {
+        return std::make_unique<FileHypergraphGenerator>(config.input_graph, rank, size);
+    }
     return std::make_unique<FileGraphGenerator>(config, rank, size);
+}
+
+std::unique_ptr<Generator> FileGraphFactory::CreateCollectively(
+    const PGeneratorConfig& config, PEID rank, PEID size, MPI_Comm comm) const {
+    if (config.is_hypergraph) {
+        return std::make_unique<FileHypergraphGenerator>(config.input_graph, rank, size, comm);
+    }
+    return Create(config, rank, size);
 }
 
 FileGraphGenerator::FileGraphGenerator(const PGeneratorConfig& config, const PEID rank, const PEID size)
@@ -68,5 +86,20 @@ void FileGraphGenerator::FinalizeCSR(MPI_Comm comm) {
 
 bool FileGraphGenerator::Output() const {
     return !config_.quiet && rank_ == 0;
+}
+FileHypergraphGenerator::FileHypergraphGenerator(
+    const InputGraphConfig& config, PEID rank, PEID size, std::optional<MPI_Comm> comm)
+    : config_(config), rank_(rank), size_(size), comm_(comm) {}
+
+void FileHypergraphGenerator::GenerateCSR() {
+    std::unique_ptr<HypergraphReader> reader;
+    WithCollectiveIO(comm_, [&] { reader = CreateHypergraphReader(config_.format, config_, rank_, size_); });
+    hypergraph_ = comm_ ? reader->Read(config_, *comm_) : reader->Read(config_, rank_, size_);
+    if (config_.drop_vertex_weights) {
+        hypergraph_.vertex_weights.clear();
+    }
+    if (config_.drop_edge_weights) {
+        hypergraph_.hyperedge_weights.clear();
+    }
 }
 } // namespace kagen

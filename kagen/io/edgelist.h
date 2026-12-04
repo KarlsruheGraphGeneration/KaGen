@@ -31,22 +31,26 @@ private:
 
 class EdgelistFactory : public FileFormatFactory {
 public:
+    bool CanWrite(GraphType type) const final { return type == GraphType::GRAPH; }
     std::vector<std::string> DefaultExtensions() const final {
         return {"edgelist"};
     }
 
+protected:
     std::unique_ptr<GraphWriter>
-    CreateWriter(const OutputGraphConfig& config, Graph& graph, GraphInfo info, PEID rank, PEID size) const final;
+    CreateWriterImpl(const OutputGraphConfig& config, Graph& graph, GraphInfo info, PEID rank, PEID size) const final;
 };
 
 class UndirectedEdgelistFactory : public FileFormatFactory {
 public:
+    bool CanWrite(GraphType type) const final { return type == GraphType::GRAPH; }
     std::vector<std::string> DefaultExtensions() const final {
         return {"edgelist"};
     }
 
+protected:
     std::unique_ptr<GraphWriter>
-    CreateWriter(const OutputGraphConfig& config, Graph& graph, GraphInfo info, PEID rank, PEID size) const final;
+    CreateWriterImpl(const OutputGraphConfig& config, Graph& graph, GraphInfo info, PEID rank, PEID size) const final;
 };
 
 //
@@ -72,22 +76,26 @@ private:
 
 class BinaryEdgelistFactory : public FileFormatFactory {
 public:
+    bool CanWrite(GraphType type) const final { return type == GraphType::GRAPH; }
     std::vector<std::string> DefaultExtensions() const final {
         return {"binary-edgelist"};
     }
 
+protected:
     std::unique_ptr<GraphWriter>
-    CreateWriter(const OutputGraphConfig& config, Graph& graph, GraphInfo info, PEID rank, PEID size) const final;
+    CreateWriterImpl(const OutputGraphConfig& config, Graph& graph, GraphInfo info, PEID rank, PEID size) const final;
 };
 
 class UndirectedBinaryEdgelistFactory : public FileFormatFactory {
 public:
+    bool CanWrite(GraphType type) const final { return type == GraphType::GRAPH; }
     std::vector<std::string> DefaultExtensions() const final {
         return {"undirected-binary-edgelist"};
     }
 
+protected:
     std::unique_ptr<GraphWriter>
-    CreateWriter(const OutputGraphConfig& config, Graph& graph, GraphInfo info, PEID rank, PEID size) const final;
+    CreateWriterImpl(const OutputGraphConfig& config, Graph& graph, GraphInfo info, PEID rank, PEID size) const final;
 };
 
 //
@@ -96,12 +104,14 @@ public:
 
 class XtrapulpFactory : public FileFormatFactory {
 public:
+    bool CanWrite(GraphType type) const final { return type == GraphType::GRAPH; }
     std::vector<std::string> DefaultExtensions() const final {
         return {"xtrapulp"};
     }
 
+protected:
     std::unique_ptr<GraphWriter>
-    CreateWriter(const OutputGraphConfig& config, Graph& graph, GraphInfo info, PEID rank, PEID size) const final;
+    CreateWriterImpl(const OutputGraphConfig& config, Graph& graph, GraphInfo info, PEID rank, PEID size) const final;
 };
 
 // 
@@ -138,14 +148,17 @@ protected:
 
 class PlainEdgelistFactory : public FileFormatFactory {
 public:
+    bool CanRead(GraphType type) const final { return type == GraphType::GRAPH; }
+    bool CanWrite(GraphType type) const final { return type == GraphType::GRAPH; }
     std::vector<std::string> DefaultExtensions() const final {
         return {"plain-edgelist"};
     }
 
-    std::unique_ptr<GraphReader> CreateReader(const InputGraphConfig& config, PEID rank, PEID size) const final;
+protected:
+    std::unique_ptr<GraphReader> CreateReaderImpl(const InputGraphConfig& config, PEID rank, PEID size) const final;
 
     std::unique_ptr<GraphWriter>
-    CreateWriter(const OutputGraphConfig& config, Graph& graph, GraphInfo info, PEID rank, PEID size) const final;
+    CreateWriterImpl(const OutputGraphConfig& config, Graph& graph, GraphInfo info, PEID rank, PEID size) const final;
 };
 
 //
@@ -188,13 +201,16 @@ private:
 
 class WeightedBinaryEdgelistFactory : public FileFormatFactory {
 public:
+    bool CanRead(GraphType type) const final { return type == GraphType::GRAPH; }
+    bool CanWrite(GraphType type) const final { return type == GraphType::GRAPH; }
     std::vector<std::string> DefaultExtensions() const final {
         return {"weighted-binary-edgelist"};
     }
 
-    std::unique_ptr<GraphReader> CreateReader(const InputGraphConfig& config, PEID rank, PEID size) const final;
+protected:
+    std::unique_ptr<GraphReader> CreateReaderImpl(const InputGraphConfig& config, PEID rank, PEID size) const final;
 
     std::unique_ptr<GraphWriter>
-    CreateWriter(const OutputGraphConfig& config, Graph& graph, GraphInfo info, PEID rank, PEID size) const final;
+    CreateWriterImpl(const OutputGraphConfig& config, Graph& graph, GraphInfo info, PEID rank, PEID size) const final;
 };
 } // namespace kagen

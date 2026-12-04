@@ -16,6 +16,7 @@ public:
 
     void GenerateEdgeWeights(const XadjArray& xadj, const AdjncyArray& adjncy, EdgeWeights& weights) final;
     void GenerateEdgeWeights(const Edgelist& edgelist, EdgeWeights& weights) final;
+    void GenerateEdgeWeights(const Hypergraph& hypergraph, EdgeWeights& weights) final;
 
 private:
     const EdgeWeightConfig config_;

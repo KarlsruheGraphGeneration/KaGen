@@ -192,12 +192,13 @@ To view the options of a specific graph generator, use:
 ```
 
 By default, the generated graph is written to a single file `out` (`-o` option) in DIMACS edge list format (`-f` option).
+Hypergraph generators default to hMetis output; explicitly selecting a graph-only format for a hypergraph is an error.
 Other output formats include:
 
 - `-f edgelist`: DIMACS edge list format (default)
 - `-f binary-edgelist`: DIMACS binary edge list format, use `--32` to write the file with 32 bit data types 
 - `-f metis`: Metis graph format
-- `-f hmetis`: hMetis hypergraph format; **note:** KaGen still generates a graph, i.e., every hyperedge will contain two pins
+- `-f hmetis`: hMetis hypergraph format; graph generators write two-pin hyperedges, while hypergraph generators write their native incidence
 - `-f dot`: GraphViz dot file (add `-C` to include vertex coordinates for 2D graph generators)
 - `-f coordinates`: Text file containing vertex coordinates 
 - `-f parhip`: Binary graph format used by [ParHIP](https://github.com/KaHIP/KaHIP)
@@ -238,10 +239,12 @@ target_link_libraries(<your-target> PUBLIC KaGen::KaGen)
 Examples on how to use the C and C++ interfaces are available in the `examples/` directory.
 The examples given below only show the C++ interface.
 
-**Note**: Instead of calling the library functions listed below, you can also use `KaGen::GenerateFromOptionString()` 
-to pass the generator options as a string (documentation is available in `kagen/kagen.h`).
+Pass an option string to `KaGen::GenerateFromOptionString()` to generate a graph, or to
+`KaGen::GenerateHypergraphFromOptionString()` to generate a hypergraph.
+Each throws a `kagen::ConfigurationError` if the option string selects a generator of the other kind.
 
-The library functions return the generated graph as an instance of type `kagen::Graph`. 
+Graph-only library functions return a `kagen::Graph`; hypergraph-only functions return a
+`kagen::Hypergraph` with native incidence, including compact pin ranges.
 By default, the graph is represented as an edge list, i.e., a vector `kagen::Graph::edges[]` containing pairs of vertices.
 To generate a graph in compressed sparse row (CSR) format, call `kagen::KaGen::UseCSRRepresentation()` before generating the graph. 
 Then, access the graph via `kagen::Graph::xadj[]` and `kagen::Graph::adjncy[]`.

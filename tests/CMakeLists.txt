@@ -92,6 +92,18 @@ kagen_add_test(test_find_pe_in_range
         FILES utils/find_pe_in_range_test.cpp
         CORES 1)
 
+kagen_add_test(test_flat_hash_set
+        FILES utils/flat_hash_set_test.cpp
+        CORES 1)
+
+kagen_add_test(test_big_integer
+        FILES utils/big_integer_test.cpp
+        CORES 1)
+
+kagen_add_test(test_beta_sampling
+        FILES utils/beta_sampling_test.cpp
+        CORES 1)
+
 kagen_add_test(test_redistribute_edges
         FILES postprocessor/redistribute_edges_test.cpp
         CORES 1 2 4)
@@ -99,3 +111,60 @@ kagen_add_test(test_redistribute_edges
 kagen_add_test(test_rmat_distribution
         FILES rmat/rmat_distribution_test.cpp
         CORES 1 2 4)
+
+# Hypergraph Generator
+kagen_add_test(test_option_string_result
+    FILES hypergraph/option_string_result_test.cpp
+    CORES 1 2)
+
+kagen_add_test(test_hmetis_reader_writer
+    FILES file/hmetis_reader_writer_test.cpp
+    CORES 1 2 3 4)
+
+kagen_add_test(test_io_compatibility
+    FILES file/io_compatibility_test.cpp
+    CORES 1 2 3 4)
+
+kagen_add_test(test_hypergraph_options
+    FILES hypergraph/option_string_test.cpp
+    CORES 1 2 3 4)
+
+kagen_add_test(test_hypergraph_validator
+    FILES hypergraph/validator_test.cpp
+    CORES 1 2 3 4)
+
+kagen_add_test(test_hybrid_counts
+    FILES hypergraph/hybrid_counts_test.cpp
+    CORES 1 2 4)
+
+kagen_add_test(test_hgnm
+    FILES hypergraph/hgnm_test.cpp
+    CORES 1 2 3 4)
+
+kagen_add_test(test_hgnp
+    FILES hypergraph/hgnp_test.cpp
+    CORES 1 2 3 4)
+
+kagen_add_test(test_hrgg2d
+    FILES hypergraph/hrgg2d_test.cpp
+    CORES 1 2 4)
+
+kagen_add_test(test_hrhg
+    FILES hypergraph/hrhg_test.cpp
+    CORES 1 2 4)
+
+kagen_add_test(test_hrgg2d_geometry
+    FILES hypergraph/hrgg2d_geometry_test.cpp
+    CORES 1)
+
+kagen_add_test(test_hrhg_geometry
+    FILES hypergraph/hrhg_geometry_test.cpp
+    CORES 1)
+
+kagen_add_test(test_cigam_rank_sampling
+    FILES hypergraph/cigam_rank_sampling_test.cpp
+    CORES 1)
+
+kagen_add_test(test_cigam
+    FILES hypergraph/cigam_test.cpp
+    CORES 1 2 4)

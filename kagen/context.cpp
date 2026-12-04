@@ -1,15 +1,31 @@
 #include "kagen/context.h"
 
 #include "kagen/definitions.h"
+#include "kagen/kagen.h"
 
 #include <mpi.h>
 
+#include <algorithm>
+#include <cmath>
+#include <functional>
 #include <iomanip>
 #include <ios>
 #include <sstream>
 #include <unordered_set>
 
 namespace kagen {
+std::unordered_map<std::string, HypergraphEdgeDistribution> GetHypergraphEdgeDistributionMap() {
+    return {
+        {"balance-edges", HypergraphEdgeDistribution::BALANCE_EDGES},
+        {"balance-pins", HypergraphEdgeDistribution::BALANCE_PINS}};
+}
+
+std::unordered_map<std::string, HypergraphVertexDistribution> GetHypergraphVertexDistributionMap() {
+    return {
+        {"balance-vertices", HypergraphVertexDistribution::BALANCE_VERTICES},
+        {"balance-degrees", HypergraphVertexDistribution::BALANCE_DEGREES}};
+}
+
 std::unordered_map<std::string, OutputHeader> GetOutputHeaderMap() {
     return {
         {"always", OutputHeader::ALWAYS},
@@ -33,7 +49,7 @@ std::ostream& operator<<(std::ostream& out, OutputHeader output_header) {
     return out << "<invalid>";
 }
 
-std::ostream& operator<<(std::ostream& out, const PGeneratorConfig& config) {
+std::ostream& printGeneralParams(std::ostream& out, const PGeneratorConfig& config) {
     out << "General Parameters:\n";
     out << "  Seed:                               " << config.seed << "\n";
     out << "  Generate coordinates:               " << (config.coordinates ? "yes" : "no") << "\n";
@@ -47,42 +63,242 @@ std::ostream& operator<<(std::ostream& out, const PGeneratorConfig& config) {
         out << "  Statistics level:                   " << config.statistics_level << "\n";
     }
     out << "-------------------------------------------------------------------------------\n";
+    return out;
+}
+std::ostream& printGNMData(std::ostream& out, const PGeneratorConfig& config) {
+    out << "  Number of vertices:                 " << config.n << "\n";
+    out << "  Number of edges:                    " << config.m << "\n";
+    out << "  Self loops:                         " << (config.self_loops ? "yes" : "no") << "\n";
+    out << "  Graph type:                         "
+        << (config.generator == GeneratorType::GNM_DIRECTED ? "directed" : "undirected") << "\n";
+    return out;
+}
 
+std::ostream& printGNPData(std::ostream& out, const PGeneratorConfig& config) {
+    out << "  Number of vertices:                 " << config.n << "\n";
+    out << "  Edge probability:                   " << config.p << "\n";
+    out << "  Self loops:                         " << (config.self_loops ? "yes" : "no") << "\n";
+    out << "  Graph type:                         "
+        << (config.generator == GeneratorType::GNP_DIRECTED ? "directed" : "undirected") << "\n";
+    return out;
+}
+
+std::ostream& printRGGData(std::ostream& out, const PGeneratorConfig& config) {
+    out << "  Number of vertices:                 " << (config.n == 0 ? "auto" : std::to_string(config.n)) << "\n";
+    out << "  Number of edges:                    " << (config.m == 0 ? "auto" : std::to_string(config.m)) << "\n";
+    out << "  Edge radius:                        " << (config.r == 0.0 ? "auto" : std::to_string(config.r)) << "\n";
+    return out;
+}
+
+std::ostream& printHRHGData(std::ostream& out, const PGeneratorConfig& config) {
+    out << "  Power-law exponent:                 " << config.plexp << "\n";
+    out << "  Number of vertices:                 " << (config.n == 0 ? "auto" : std::to_string(config.n)) << "\n";
+    out << "  Number of edges:                    " << (config.m == 0 ? "auto" : std::to_string(config.m)) << "\n";
+    out << "  Average degree:                     "
+        << (config.avg_degree == 0.0 ? "auto" : std::to_string(config.avg_degree)) << "\n";
+    out << "  High-precision floating points:     ";
+    if (config.hp_floats == 0) {
+        out << "auto";
+    } else if (config.hp_floats == -1) {
+        out << "no";
+    } else {
+        out << "yes";
+    }
+    out << "\n";
+    
+    out << "  Hypergraph:                         yes\n";
+    out << "  Partial cell mode:                  ";
+    switch (config.partial_cell_mode) {
+        case PartialCellMode::GenerateAndCheck:
+            out << "exact\n";
+            break;
+        case PartialCellMode::EstimateByCoverageFloyd:
+            out << "approx-floyd\n";
+            break;
+        case PartialCellMode::EstimateByCoverageRange:
+            out << "approx-range\n";
+            break;
+    }
+    return out;
+}
+
+std::ostream& printHRGGData(std::ostream& out, const PGeneratorConfig& config) {
+    out << "  Number of vertices:                 " << config.n << "\n";
+    out << "  Hyperedge distribution exponent:    " << config.hyperedge_radius_exponent << "\n";
+    out << "  Hypergraph:                         yes\n";
+    out << "  Partial cell mode:                  ";
+    switch (config.partial_cell_mode) {
+        case PartialCellMode::GenerateAndCheck:
+            out << "exact\n";
+            break;
+        case PartialCellMode::EstimateByCoverageFloyd:
+            out << "approx-floyd\n";
+            break;
+        case PartialCellMode::EstimateByCoverageRange:
+            out << "approx-range\n";
+            break;
+    }
+    return out;
+}
+
+std::ostream& printHGNMData(std::ostream& out, const PGeneratorConfig& config) {
+    out << "  Number of vertices:                 " << config.n << "\n";
+    out << "  Number of edges:                    " << config.m << "\n";
+    out << "  Graph type:                         "
+        << "hyper_gnm" << "\n";
+    return out;
+}
+
+std::ostream& printHGNPData(std::ostream& out, const PGeneratorConfig& config) {
+    out << "  Number of vertices:                 " << config.n << "\n";
+    out << "  Min/Max Hyperedge sizes:            " << config.size_dist_lower_bound << '/' << config.size_dist_upper_bound << "\n";
+    return out;
+}
+
+std::ostream& printCIGAMData(std::ostream& out, const PGeneratorConfig& config) {
+    out << "  Number of vertices:                 " << config.n << "\n";
+    out << "  Number of sizes:                    " << (config.cigam_sizes.size() !=0 ? config.cigam_sizes.size(): config.size_dist_upper_bound-config.size_dist_lower_bound) << "\n";
+    out << "  Number of breakpoints:              " << config.cigam_breakpoints.size() << "\n";
+    out << "  Lambda:                             " << config.cigam_lambda << "\n";
+    return out;
+}
+
+std::ostream& printRDGData(std::ostream& out, const PGeneratorConfig& config) {
+    out << "  Number of vertices:                 " << config.n << "\n";
+    out << "  Periodic boundary condition:        " << (config.periodic ? "yes" : "no") << "\n";
+    return out;
+}
+
+std::ostream& printGridCommonData(std::ostream& out, const PGeneratorConfig& config) {
+    out << "  Grid y:                             " << config.grid_y << "\n";
+    out << "  Grid x:                             " << config.grid_x << "\n";
+    out << "  Number of edges:                    " << (config.m == 0 ? "auto" : std::to_string(config.m)) << "\n";
+    out << "  Edge probability:                   " << (config.p == 0.0 ? "auto" : std::to_string(config.p)) << "\n";
+    out << "  Periodic boundary:                  " << (config.periodic ? "yes" : "no") << "\n";
+    return out;
+}
+
+std::ostream& printPathDirectedData(std::ostream& out, const PGeneratorConfig& config) {
+    out << "  Number of vertices:                 " << config.n << "\n";
+    out << "  Periodic boundary condition:        " << (config.periodic ? "yes" : "no") << "\n";
+    out << "  Permute vertices:                   " << (config.permute ? "yes" : "no") << "\n";
+    return out;
+}
+
+std::ostream& printBAData(std::ostream& out, const PGeneratorConfig& config) {
+    out << "  Number of vertices:                 " << config.n << "\n";
+    out << "  Minimum degree:                     " << config.min_degree << "\n";
+    out << "  Self loops:                         " << (config.self_loops ? "yes" : "no") << "\n";
+    out << "  Graph type:                         " << (config.directed ? "directed" : "undirected") << "\n";
+    return out;
+}
+
+std::ostream& printKroneckerData(std::ostream& out, const PGeneratorConfig& config) {
+    out << "  Number of vertices:                 " << config.n << "\n";
+    out << "  Number of edges:                    " << config.m << "\n";
+    out << "  Self loops:                         " << (config.self_loops ? "yes" : "no") << "\n";
+    return out;
+}
+
+std::ostream& printRHGData(std::ostream& out, const PGeneratorConfig& config) {
+    out << "  Power-law exponent:                 " << config.plexp << "\n";
+    out << "  Number of vertices:                 " << (config.n == 0 ? "auto" : std::to_string(config.n)) << "\n";
+    out << "  Number of edges:                    " << (config.m == 0 ? "auto" : std::to_string(config.m)) << "\n";
+    out << "  Average degree:                     "
+        << (config.avg_degree == 0.0 ? "auto" : std::to_string(config.avg_degree)) << "\n";
+    out << "  High-precision floating points:     ";
+    if (config.hp_floats == 0) {
+        out << "auto";
+    } else if (config.hp_floats == -1) {
+        out << "no";
+    } else {
+        out << "yes";
+    }
+    out << "\n";
+    return out;
+}
+
+std::ostream& printRMATData(std::ostream& out, const PGeneratorConfig& config) {
+    out << "  Number of vertices:                 " << config.n << "\n";
+    out << "  Number of edges:                    " << config.m << "\n";
+    out << "  Probabilities:                      " << std::setprecision(3) << std::fixed << config.rmat_a << " / "
+        << config.rmat_b << " / " << config.rmat_c << " / " << 1.0 - config.rmat_a - config.rmat_b - config.rmat_c
+        << "\n";
+    out << "  Self loops:                         " << (config.self_loops ? "yes" : "no") << "\n";
+    out << "  Graph type:                         " << (config.directed ? "directed" : "undirected") << "\n";
+    return out;
+}
+
+std::ostream& printIMAGE_MESHData(std::ostream& out, const PGeneratorConfig& config) {
+    out << "  Input image:                        " << config.image_mesh.filename << "\n";
+    out << "  Weight model:                       " << config.image_mesh.weight_model << " (x "
+        << config.image_mesh.weight_multiplier << ", + " << config.image_mesh.weight_offset << ")\n";
+    out << "  Weight threshold:                   " << config.image_mesh.weight_min_threshold
+        << " <= <weight> <= " << config.image_mesh.weight_max_threshold << "\n";
+    out << "  Grid size:                          "
+        << (config.image_mesh.max_grid_x == 0 ? "auto" : std::to_string(config.image_mesh.max_grid_x)) << " x "
+        << (config.image_mesh.max_grid_y == 0 ? "auto" : std::to_string(config.image_mesh.max_grid_y)) << "\n";
+    if (config.image_mesh.grid_x != 0 || config.image_mesh.grid_y != 0) {
+        out << "    Only use top-left subgrid:        "
+            << (config.image_mesh.grid_x == 0 ? "auto" : std::to_string(config.image_mesh.grid_x)) << " x "
+            << (config.image_mesh.grid_y == 0 ? "auto" : std::to_string(config.image_mesh.grid_y)) << "\n";
+    }
+    out << "  Subgrid assigned to each PE:        "
+        << (config.image_mesh.cols_per_pe == 0 ? "auto" : std::to_string(config.image_mesh.cols_per_pe)) << " x "
+        << (config.image_mesh.rows_per_pe == 0 ? "auto" : std::to_string(config.image_mesh.rows_per_pe)) << "\n";
+    return out;
+}
+
+std::ostream& printFILEData(std::ostream& out, const PGeneratorConfig& config) {
+    out << "  Input file:                         " << config.input_graph.filename << "\n";
+    out << "  File format:                        " << config.input_graph.format
+        << " [vwgt: " << (config.input_graph.drop_vertex_weights ? "drop" : "keep")
+        << ", adjwgt: " << (config.input_graph.drop_edge_weights ? "drop" : "keep") << "]\n";
+    out << "  Distribution:                       " << config.input_graph.distribution << "\n";
+    return out;
+}
+
+std::ostream& printGeneratorData(std::ostream& out, const PGeneratorConfig& config) {
     out << "Generator Parameters:\n";
     out << "  Generator:                          " << config.generator << "\n";
     switch (config.generator) {
         case GeneratorType::GNM_DIRECTED:
         case GeneratorType::GNM_UNDIRECTED:
-            out << "  Number of vertices:                 " << config.n << "\n";
-            out << "  Number of edges:                    " << config.m << "\n";
-            out << "  Self loops:                         " << (config.self_loops ? "yes" : "no") << "\n";
-            out << "  Graph type:                         "
-                << (config.generator == GeneratorType::GNM_DIRECTED ? "directed" : "undirected") << "\n";
+            printGNMData(out, config);
             break;
 
         case GeneratorType::GNP_DIRECTED:
         case GeneratorType::GNP_UNDIRECTED:
-            out << "  Number of vertices:                 " << config.n << "\n";
-            out << "  Edge probability:                   " << config.p << "\n";
-            out << "  Self loops:                         " << (config.self_loops ? "yes" : "no") << "\n";
-            out << "  Graph type:                         "
-                << (config.generator == GeneratorType::GNP_DIRECTED ? "directed" : "undirected") << "\n";
+            printGNPData(out, config);
             break;
 
         case GeneratorType::RGG_2D:
         case GeneratorType::RGG_3D:
-            out << "  Number of vertices:                 " << (config.n == 0 ? "auto" : std::to_string(config.n))
-                << "\n";
-            out << "  Number of edges:                    " << (config.m == 0 ? "auto" : std::to_string(config.m))
-                << "\n";
-            out << "  Edge radius:                        " << (config.r == 0.0 ? "auto" : std::to_string(config.r))
-                << "\n";
+            printRGGData(out, config);
+            break;
+
+        case GeneratorType::HRGG_2D:
+            printHRGGData(out, config);
+            break;
+
+        case GeneratorType::H_RHG:
+            printHRHGData(out, config);
+            break;
+
+        case GeneratorType::H_GNM:
+            printHGNMData(out, config);
+            break;
+
+        case GeneratorType::H_GNP:
+            printHGNPData(out, config);
+            break;
+        case GeneratorType::CIGAM:
+            printCIGAMData(out, config);
             break;
 
         case GeneratorType::RDG_2D:
         case GeneratorType::RDG_3D:
-            out << "  Number of vertices:                 " << config.n << "\n";
-            out << "  Periodic boundary condition:        " << (config.periodic ? "yes" : "no") << "\n";
+            printRDGData(out, config);
             break;
 
         case GeneratorType::GRID_3D:
@@ -90,92 +306,43 @@ std::ostream& operator<<(std::ostream& out, const PGeneratorConfig& config) {
             // intentional fall through
 
         case GeneratorType::GRID_2D:
-            out << "  Grid y:                             " << config.grid_y << "\n";
-            out << "  Grid x:                             " << config.grid_x << "\n";
-            out << "  Number of edges:                    " << (config.m == 0 ? "auto" : std::to_string(config.m))
-                << "\n";
-            out << "  Edge probability:                   " << (config.p == 0.0 ? "auto" : std::to_string(config.p))
-                << "\n";
-            out << "  Periodic boundary:                  " << (config.periodic ? "yes" : "no") << "\n";
+            printGridCommonData(out, config);
             break;
 
         case GeneratorType::PATH_DIRECTED:
-            out << "  Number of vertices:                 " << config.n << "\n";
-            out << "  Periodic boundary condition:        " << (config.periodic ? "yes" : "no") << "\n";
-            out << "  Permute vertices:                   " << (config.permute ? "yes" : "no") << "\n";
+            printPathDirectedData(out, config);
             break;
 
         case GeneratorType::BA:
-            out << "  Number of vertices:                 " << config.n << "\n";
-            out << "  Minimum degree:                     " << config.min_degree << "\n";
-            out << "  Self loops:                         " << (config.self_loops ? "yes" : "no") << "\n";
-            out << "  Graph type:                         " << (config.directed ? "directed" : "undirected") << "\n";
+            printBAData(out, config);
             break;
 
         case GeneratorType::KRONECKER:
-            out << "  Number of vertices:                 " << config.n << "\n";
-            out << "  Number of edges:                    " << config.m << "\n";
-            out << "  Self loops:                         " << (config.self_loops ? "yes" : "no") << "\n";
+            printKroneckerData(out, config);
             break;
 
         case GeneratorType::RHG:
-            out << "  Power-law exponent:                 " << config.plexp << "\n";
-            out << "  Number of vertices:                 " << (config.n == 0 ? "auto" : std::to_string(config.n))
-                << "\n";
-            out << "  Number of edges:                    " << (config.m == 0 ? "auto" : std::to_string(config.m))
-                << "\n";
-            out << "  Average degree:                     "
-                << (config.avg_degree == 0.0 ? "auto" : std::to_string(config.avg_degree)) << "\n";
-            out << "  High-precision floating points:     ";
-            if (config.hp_floats == 0) {
-                out << "auto";
-            } else if (config.hp_floats == -1) {
-                out << "no";
-            } else {
-                out << "yes";
-            }
-            out << "\n";
+            printRHGData(out, config);
             break;
 
         case GeneratorType::RMAT:
-            out << "  Number of vertices:                 " << config.n << "\n";
-            out << "  Number of edges:                    " << config.m << "\n";
-            out << "  Probabilities:                      " << std::setprecision(3) << std::fixed << config.rmat_a
-                << " / " << config.rmat_b << " / " << config.rmat_c << " / "
-                << 1.0 - config.rmat_a - config.rmat_b - config.rmat_c << "\n";
-            out << "  Self loops:                         " << (config.self_loops ? "yes" : "no") << "\n";
-            out << "  Graph type:                         " << (config.directed ? "directed" : "undirected") << "\n";
+            printRMATData(out, config);
             break;
 
         case GeneratorType::IMAGE_MESH:
-            out << "  Input image:                        " << config.image_mesh.filename << "\n";
-            out << "  Weight model:                       " << config.image_mesh.weight_model << " (x "
-                << config.image_mesh.weight_multiplier << ", + " << config.image_mesh.weight_offset << ")\n";
-            out << "  Weight threshold:                   " << config.image_mesh.weight_min_threshold
-                << " <= <weight> <= " << config.image_mesh.weight_max_threshold << "\n";
-            out << "  Grid size:                          "
-                << (config.image_mesh.max_grid_x == 0 ? "auto" : std::to_string(config.image_mesh.max_grid_x)) << " x "
-                << (config.image_mesh.max_grid_y == 0 ? "auto" : std::to_string(config.image_mesh.max_grid_y)) << "\n";
-            if (config.image_mesh.grid_x != 0 || config.image_mesh.grid_y != 0) {
-                out << "    Only use top-left subgrid:        "
-                    << (config.image_mesh.grid_x == 0 ? "auto" : std::to_string(config.image_mesh.grid_x)) << " x "
-                    << (config.image_mesh.grid_y == 0 ? "auto" : std::to_string(config.image_mesh.grid_y)) << "\n";
-            }
-            out << "  Subgrid assigned to each PE:        "
-                << (config.image_mesh.cols_per_pe == 0 ? "auto" : std::to_string(config.image_mesh.cols_per_pe))
-                << " x "
-                << (config.image_mesh.rows_per_pe == 0 ? "auto" : std::to_string(config.image_mesh.rows_per_pe))
-                << "\n";
+            printIMAGE_MESHData(out, config);
             break;
 
         case GeneratorType::FILE:
-            out << "  Input file:                         " << config.input_graph.filename << "\n";
-            out << "  File format:                        " << config.input_graph.format
-                << " [vwgt: " << (config.input_graph.drop_vertex_weights ? "drop" : "keep")
-                << ", adjwgt: " << (config.input_graph.drop_edge_weights ? "drop" : "keep") << "]\n";
-            out << "  Distribution:                       " << config.input_graph.distribution << "\n";
+            printFILEData(out, config);
             break;
     }
+    return out;
+}
+
+std::ostream& operator<<(std::ostream& out, const PGeneratorConfig& config) {
+    printGeneralParams(out, config);
+    printGeneratorData(out, config);
 
     // RMAT does not use chunks
     if (config.generator != GeneratorType::RMAT && config.generator != GeneratorType::IMAGE_MESH
@@ -335,14 +502,19 @@ PGeneratorConfig CreateConfigFromString(const std::string& options_str, PGenerat
         return get_sint_or_default(option, default_value);
     };
 
-    config.generator   = type;
+    config.generator     = type;
+    config.is_hypergraph = type == GeneratorType::HRGG_2D || type == GeneratorType::H_RHG
+                           || type == GeneratorType::H_GNM || type == GeneratorType::H_GNP
+                           || type == GeneratorType::CIGAM;
     config.n           = get_power_of_two_or_default("N", "n");
     config.m           = get_power_of_two_or_default("M", "m");
     config.k           = get_sint_or_default("k");
     config.seed        = get_sint_or_default("seed", config.seed);
     config.p           = get_hpfloat_or_default("prob", get_hpfloat_or_default("p"));
     config.r           = get_hpfloat_or_default("radius", get_hpfloat_or_default("r"));
-    config.plexp       = get_hpfloat_or_default("gamma", get_hpfloat_or_default("g"));
+    // Graph generators keep their previous default of 0; hypergraph generators default to the base config.
+    config.plexp       = get_hpfloat_or_default(
+        "gamma", get_hpfloat_or_default("g", config.is_hypergraph ? config.plexp : 0.0));
     config.periodic    = get_bool_or_default("periodic");
     config.avg_degree  = get_hpfloat_or_default("avg_degree", get_hpfloat_or_default("d"));
     config.min_degree  = get_sint_or_default("min_degree", get_sint_or_default("d"));
@@ -351,10 +523,219 @@ PGeneratorConfig CreateConfigFromString(const std::string& options_str, PGenerat
     config.grid_z      = get_sint_or_default("grid_z", get_sint_or_default("z"));
     config.rmat_a      = get_hpfloat_or_default("rmat_a", get_hpfloat_or_default("a", Graph500RMATDefaults::a));
     config.rmat_b      = get_hpfloat_or_default("rmat_b", get_hpfloat_or_default("b", Graph500RMATDefaults::b));
-    config.rmat_c      = get_hpfloat_or_default("rmat_c", get_hpfloat_or_default("c", Graph500RMATDefaults::c));
+    config.rmat_c      = type == GeneratorType::CIGAM
+                             ? get_hpfloat_or_default("rmat_c", config.rmat_c)
+                             : get_hpfloat_or_default("rmat_c", get_hpfloat_or_default("c", Graph500RMATDefaults::c));
     config.coordinates = get_bool_or_default("coordinates");
     config.permute     = get_bool_or_default("permute");
     config.directed    = get_bool_or_default("directed");
+
+    if (config.is_hypergraph) {
+        // Accept CLI spellings (hyphens are normalized above) and config-field aliases.
+        // Unlike the legacy scalar parsers, consume each value completely.
+        auto option_key = [&](std::initializer_list<const char*> names) {
+            std::string result;
+            for (const auto* name: names) {
+                if (options.count(name)) {
+                    if (!result.empty()) {
+                        throw std::invalid_argument("conflicting options: " + result + " and " + name);
+                    }
+                    result = name;
+                }
+            }
+            return result;
+        };
+        auto parse_unsigned = [](const std::string& value) -> SInt {
+            const auto first = value.find_first_not_of(" \t\r\n");
+            if (first == std::string::npos || value[first] == '-') {
+                throw std::invalid_argument("expected an unsigned integer: " + value);
+            }
+            std::size_t end;
+            const auto  result = std::stoull(value, &end);
+            if (value.find_first_not_of(" \t\r\n", end) != std::string::npos) {
+                throw std::invalid_argument("invalid unsigned integer: " + value);
+            }
+            return result;
+        };
+        auto parse_float = [](const std::string& value) -> long double {
+            std::size_t end;
+            const auto  result = std::stold(value, &end);
+            if (!std::isfinite(result) || value.find_first_not_of(" \t\r\n", end) != std::string::npos) {
+                throw std::invalid_argument("expected a finite number: " + value);
+            }
+            return result;
+        };
+        auto parse_bool = [](const std::string& value) {
+            if (value == "true" || value == "yes" || value == "1")
+                return true;
+            if (value == "false" || value == "no" || value == "0")
+                return false;
+            throw std::invalid_argument("expected a boolean: " + value);
+        };
+        auto read = [&](std::initializer_list<const char*> names, auto& destination, auto&& parse) {
+            const auto key = option_key(names);
+            if (!key.empty()) {
+                destination = parse(options.at(key));
+                option_keys.erase(key);
+            }
+            return !key.empty();
+        };
+        auto read_list = [&](std::initializer_list<const char*> names, auto& destination, auto&& parse) {
+            return read(names, destination, [&](const std::string& value) {
+                using Vector = std::decay_t<decltype(destination)>;
+                Vector             result;
+                std::istringstream input(value);
+                std::string        element;
+                if (value.empty() || value.back() == ',')
+                    throw std::invalid_argument("empty list element");
+                while (std::getline(input, element, ','))
+                    result.push_back(parse(element));
+                return result;
+            });
+        };
+        auto read_budget = [&](std::initializer_list<const char*> names, std::initializer_list<const char*> log_names,
+                               auto& destination, auto&& parse) {
+            const bool exact    = read(names, destination, parse);
+            const auto log_name = option_key(log_names);
+            if (!log_name.empty()) {
+                if (exact)
+                    throw std::invalid_argument("conflicting exact and logarithmic budget");
+                const auto exponent = parse_unsigned(options.at(log_name));
+                using Value         = std::decay_t<decltype(destination)>;
+                if (exponent >= static_cast<SInt>(
+                        std::numeric_limits<Value>::max_exponent == 0 ? std::numeric_limits<Value>::digits
+                                                                      : std::numeric_limits<Value>::max_exponent)) {
+                    throw std::invalid_argument("budget exponent is outside the supported range");
+                }
+                if constexpr (std::is_integral_v<Value>)
+                    destination = Value{1} << exponent;
+                else
+                    destination = std::ldexp(Value{1}, static_cast<int>(exponent));
+                option_keys.erase(log_name);
+                return true;
+            }
+            return exact;
+        };
+
+        read({"validate", "validate_simple_graph"}, config.validate_simple_graph, parse_bool);
+        read({"quiet"}, config.quiet, parse_bool);
+        read({"debug"}, config.debug, parse_bool);
+        if (options.count("fixed_radius") && (options.count("r") || options.count("radius"))) {
+            throw std::invalid_argument("conflicting fixed radius options");
+        }
+        const bool fixed_radius =
+            read({"fixed_radius"}, config.r, parse_float) || options.count("r") || options.count("radius");
+        read({"allow_duplicate_hyperedges", "allow_duplicates"}, config.allow_duplicates, parse_bool);
+        read({"approx"}, config.approx, parse_bool);
+        read({"hybrid", "hybrid_counts"}, config.hybrid_counts, parse_bool);
+        if (config.hybrid_counts && config.approx) {
+            throw std::invalid_argument("conflicting hybrid and approx options");
+        }
+        if (options.count("exact")) {
+            if (options.count("approx"))
+                throw std::invalid_argument("conflicting exact and approx options");
+            config.approx = !parse_bool(options.at("exact"));
+            option_keys.erase("exact");
+        }
+        const bool lower =
+            read({"lower_size_bound", "size_dist_lower_bound", "l"}, config.size_dist_lower_bound, parse_unsigned);
+        const bool upper =
+            read({"upper_size_bound", "size_dist_upper_bound", "u"}, config.size_dist_upper_bound, parse_unsigned);
+        if (config.size_dist_lower_bound < 2
+            || (config.size_dist_upper_bound && config.size_dist_upper_bound < config.size_dist_lower_bound)) {
+            throw std::invalid_argument("hyperedge size bounds must satisfy 2 <= lower <= upper");
+        }
+        read({"alpha", "decay", "size_dist_alpha"}, config.size_dist_alpha, parse_float);
+        read(
+            {"deterministic_size_distribution", "size_dist_deterministic"}, config.size_dist_deterministic, parse_bool);
+        read({"size_decay", "sd"}, config.size_decay, parse_float);
+        read_list({"size_probs", "size_probabilities"}, config.size_probabilities, parse_float);
+        read_list({"size_expected", "size_expected_counts"}, config.size_expected_counts, parse_float);
+        config.size_probabilities_file = get_string_or_default(
+            "size_probs_file", get_string_or_default("size_probabilities_file", config.size_probabilities_file));
+        config.size_expected_counts_file = get_string_or_default(
+            "size_expected_file", get_string_or_default("size_expected_counts_file", config.size_expected_counts_file));
+        read_budget({"edge_budget", "eb"}, {"EB", "log_edge_budget"}, config.edge_budget, parse_float);
+        const bool pin_budget = read_budget(
+            {"pin_budget", "size_dist_pin_budget"}, {"PB", "log_pin_budget"}, config.size_dist_pin_budget,
+            parse_unsigned);
+
+        const bool min_radius =
+            read({"minr", "radius_lower_bound", "min_hyperedge_radius"}, config.min_hyperedge_radius, parse_float);
+        const bool max_radius =
+            read({"maxr", "radius_upper_bound", "max_hyperedge_radius"}, config.max_hyperedge_radius, parse_float);
+        if ((min_radius && lower) || (max_radius && upper)) {
+            throw std::invalid_argument("specify radius bounds or expected size bounds, not both");
+        }
+        const bool radius_exponent =
+            read({"radius_exponent", "hyperedge_radius_exponent"}, config.hyperedge_radius_exponent, parse_float);
+        read({"random_radius"}, config.random_radius, parse_bool);
+        if (radius_exponent && pin_budget) {
+            throw std::invalid_argument("specify a radius exponent or a pin budget, not both");
+        }
+        if (radius_exponent || pin_budget)
+            config.random_radius = true;
+        if ((type == GeneratorType::HRGG_2D || type == GeneratorType::H_RHG) && fixed_radius && config.random_radius) {
+            throw std::invalid_argument("specify a fixed radius or a radius distribution, not both");
+        }
+        read({"rq", "radius_quantile", "quantile"}, config.quantile, parse_float);
+        read({"center_g", "center_plexp"}, config.center_plexp, parse_float);
+        if (config.quantile < 0 || config.quantile > 1)
+            throw std::invalid_argument("radius quantile must be in [0, 1]");
+
+        const auto cell_mode = get_string_or_default("partial_cell_mode");
+        if (!cell_mode.empty()) {
+            if (cell_mode == "exact" || cell_mode == "generate_and_check")
+                config.partial_cell_mode = PartialCellMode::GenerateAndCheck;
+            else if (cell_mode == "range" || cell_mode == "approx_range")
+                config.partial_cell_mode = PartialCellMode::EstimateByCoverageRange;
+            else if (cell_mode == "floyd" || cell_mode == "approx_floyd")
+                config.partial_cell_mode = PartialCellMode::EstimateByCoverageFloyd;
+            else
+                throw std::invalid_argument("invalid partial_cell_mode: " + cell_mode);
+        }
+        if (options.count("approx_range") && options.count("approx_floyd")) {
+            throw std::invalid_argument("conflicting geometric approximation modes");
+        }
+        if (get_bool_or_default("approx_range"))
+            config.partial_cell_mode = PartialCellMode::EstimateByCoverageRange;
+        if (get_bool_or_default("approx_floyd"))
+            config.partial_cell_mode = PartialCellMode::EstimateByCoverageFloyd;
+        if (options.count("exact") && parse_bool(options.at("exact")))
+            config.partial_cell_mode = PartialCellMode::GenerateAndCheck;
+
+        const auto mode_key = option_key({"mode", "cigam_mode"});
+        if (!mode_key.empty()) {
+            const auto modes = GetCIGAMModeMap();
+            const auto it    = modes.find(options.at(mode_key));
+            if (it == modes.end())
+                throw std::invalid_argument("invalid CIGAM mode");
+            config.cigam_mode = it->second;
+            option_keys.erase(mode_key);
+        }
+        read({"lambda", "cigam_lambda"}, config.cigam_lambda, parse_float);
+        read_list({"c", "cigam_c"}, config.cigam_c, parse_float);
+        read_list({"breakpoints", "cigam_breakpoints"}, config.cigam_breakpoints, parse_float);
+        const bool sizes = read_list({"sizes", "cigam_sizes"}, config.cigam_sizes, parse_unsigned);
+        if (sizes && (lower || upper))
+            throw std::invalid_argument("specify sizes or size bounds, not both");
+        for (const auto size: config.cigam_sizes) {
+            if (size < 2 || (config.n && size > config.n))
+                throw std::invalid_argument("hyperedge size outside [2, n]");
+        }
+        if (type == GeneratorType::H_GNM && sizes)
+            throw std::invalid_argument("hgnm uses size bounds rather than an explicit sizes list");
+        if (type == GeneratorType::H_GNP
+            && std::adjacent_find(config.cigam_sizes.begin(), config.cigam_sizes.end(), std::greater_equal<>{})
+                   != config.cigam_sizes.end())
+            throw std::invalid_argument("hgnp sizes must be strictly increasing and free of duplicates");
+        if (options.count("hp_floats")) {
+            config.hp_floats = parse_bool(options.at("hp_floats")) ? 1 : -1;
+            option_keys.erase("hp_floats");
+        }
+        if (get_bool_or_default("no_hp_floats"))
+            config.hp_floats = -1;
+    }
 
     if (config.generator == GeneratorType::IMAGE_MESH) {
         const std::string filename = get_string_or_default("filename");
@@ -412,7 +793,16 @@ PGeneratorConfig CreateConfigFromString(const std::string& options_str, PGenerat
         if (format_it == formats.end()) {
             throw std::runtime_error("invalid graph input format");
         }
-        config.input_graph.format = format_it->second;
+        config.input_graph.format       = format_it->second;
+        const auto edges                = get_string_or_default("hyperedge_distribution", "balance-edges");
+        const auto vertices             = get_string_or_default("hypervertex_distribution", "balance-vertices");
+        const auto edge_distributions   = GetHypergraphEdgeDistributionMap();
+        const auto vertex_distributions = GetHypergraphVertexDistributionMap();
+        if (!edge_distributions.count(edges) || !vertex_distributions.count(vertices)) {
+            throw std::invalid_argument("invalid hypergraph input distribution");
+        }
+        config.input_graph.hyperedge_distribution   = edge_distributions.at(edges);
+        config.input_graph.hypervertex_distribution = vertex_distributions.at(vertices);
     }
     {
         const auto        distributions = GetGraphRedistributionMap();
@@ -468,6 +858,21 @@ PGeneratorConfig CreateConfigFromString(const std::string& options_str, PGenerat
         }
         sstr << "\n";
         std::cout << sstr.str();
+    }
+
+    if (config.is_hypergraph) {
+        if (config.permute) {
+            throw std::runtime_error("vertex permutation is not implemented for hypergraphs yet");
+        }
+
+        if (config.edge_weights.generator_type == EdgeWeightGeneratorType::EUCLIDEAN_DISTANCE) {
+            throw std::runtime_error("euclidean distance edge weights are not supported for hypergraphs");
+        }
+
+        if (!config.output_graph.formats_explicit && config.output_graph.formats.size() == 1
+            && config.output_graph.formats.front() == FileFormat::EDGE_LIST) {
+            config.output_graph.formats = {FileFormat::HMETIS};
+        }
     }
 
     return config;

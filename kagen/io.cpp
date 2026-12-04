@@ -9,6 +9,7 @@
 #include "kagen/io/metis.h"
 #include "kagen/io/netd_are.h"
 #include "kagen/io/parhip.h"
+#include "kagen/io/zoltan.h"
 #include "kagen/kagen.h"
 #include "kagen/tools/postprocessor.h"
 #include "kagen/tools/utils.h"
@@ -31,6 +32,7 @@ const std::unordered_map<FileFormat, std::unique_ptr<FileFormatFactory>>& GetGra
         factories[FileFormat::XTRAPULP]                    = std::make_unique<XtrapulpFactory>();
         factories[FileFormat::METIS]                       = std::make_unique<MetisFactory>();
         factories[FileFormat::HMETIS]                      = std::make_unique<HmetisFactory>();
+        factories[FileFormat::ZOLTAN]                      = std::make_unique<ZoltanFactory>();
         factories[FileFormat::HMETIS_DIRECTED]             = std::make_unique<DirectedHmetisFactory>();
         factories[FileFormat::DOT]                         = std::make_unique<DotFactory>();
         factories[FileFormat::DOT_DIRECTED]                = std::make_unique<DirectedDotFactory>();
@@ -69,8 +71,16 @@ std::string GetExtension(const std::string& filename) {
 }
 } // namespace
 
-std::unique_ptr<GraphReader>
-CreateGraphReader(const std::string& filename, const InputGraphConfig& config, const PEID rank, const PEID size) {
+namespace {
+const char* TypeName(const GraphType type) {
+    return type == GraphType::HYPERGRAPH ? "hypergraphs" : "graphs";
+}
+
+bool CanReadAny(const FileFormatFactory& factory) {
+    return factory.CanRead(GraphType::GRAPH) || factory.CanRead(GraphType::HYPERGRAPH);
+}
+
+const FileFormatFactory& FindInputFactory(const std::string& filename, const std::optional<GraphType> required_type) {
     const std::string extension = GetExtension(filename);
     const auto&       factories = GetGraphFormatFactories();
 
@@ -88,41 +98,118 @@ CreateGraphReader(const std::string& filename, const InputGraphConfig& config, c
 
             ++candidates;
 
-            if (extensions[priority] == extension) {
-                auto reader = factory->CreateReader(config, rank, size);
-                if (reader != nullptr) {
-                    return reader;
-                }
+            if (extensions[priority] == extension && CanReadAny(*factory)
+                && (!required_type || factory->CanRead(*required_type))) {
+                return *factory;
             }
         }
     }
 
     std::stringstream error_msg;
-    error_msg << "no file format found for filename " << filename << " with file extension " << extension;
+    error_msg << "no compatible reader for filename " << filename << " with file extension " << extension;
+    if (required_type == GraphType::HYPERGRAPH) {
+        error_msg << ": hypergraph input is not supported";
+    }
     throw IOError(error_msg.str());
 }
 
-std::unique_ptr<GraphReader>
-CreateGraphReader(const FileFormat format, const InputGraphConfig& config, const PEID rank, const PEID size) {
+const FileFormatFactory& FindInputFactory(
+    const FileFormat format, const InputGraphConfig& config, const std::optional<GraphType> required_type) {
     if (format == FileFormat::EXTENSION) {
-        return CreateGraphReader(config.filename, config, rank, size);
+        return FindInputFactory(config.filename, required_type);
     }
 
     const auto& factories = GetGraphFormatFactories();
     const auto  it        = factories.find(format);
-    if (it != factories.end()) {
-        auto reader = (*it).second->CreateReader(config, rank, size);
-        if (reader != nullptr) {
-            return reader;
-        }
+    if (it == factories.end() || !CanReadAny(*it->second)) {
+        std::stringstream error_msg;
+        error_msg << "file format " << format << " not available for reading";
+        throw IOError(error_msg.str());
     }
+    if (required_type && !it->second->CanRead(*required_type)) {
+        std::stringstream error;
+        error << "input format " << format << " does not support reading " << TypeName(*required_type);
+        throw IOError(error.str());
+    }
+    return *it->second;
+}
+} // namespace
 
-    std::stringstream error_msg;
-    error_msg << "file format " << format << " not available for reading";
-    throw IOError(error_msg.str());
+std::unique_ptr<GraphReader>
+CreateGraphReader(const std::string& filename, const InputGraphConfig& config, const PEID rank, const PEID size) {
+    return FindInputFactory(filename, GraphType::GRAPH).CreateReader(config, rank, size);
 }
 
-namespace {
+std::unique_ptr<GraphReader>
+CreateGraphReader(const FileFormat format, const InputGraphConfig& config, const PEID rank, const PEID size) {
+    return FindInputFactory(format, config, GraphType::GRAPH).CreateReader(config, rank, size);
+}
+
+std::unique_ptr<HypergraphReader>
+CreateHypergraphReader(const std::string& filename, const InputGraphConfig& config, const PEID rank, const PEID size) {
+    return FindInputFactory(filename, GraphType::HYPERGRAPH).CreateHypergraphReader(config, rank, size);
+}
+
+std::unique_ptr<HypergraphReader>
+CreateHypergraphReader(const FileFormat format, const InputGraphConfig& config, const PEID rank, const PEID size) {
+    return FindInputFactory(format, config, GraphType::HYPERGRAPH).CreateHypergraphReader(config, rank, size);
+}
+
+GraphType ResolveInputType(const InputGraphConfig& config, const std::optional<GraphType> required_type) {
+    const auto& factory = FindInputFactory(config.format, config, required_type);
+    if (required_type) {
+        return *required_type;
+    }
+    return factory.CanRead(GraphType::GRAPH) ? GraphType::GRAPH : GraphType::HYPERGRAPH;
+}
+
+bool ProbeInput(const InputGraphConfig& config, const bool require_hypergraph, const PEID rank, const PEID size) {
+    const auto required = require_hypergraph ? std::optional{GraphType::HYPERGRAPH} : std::nullopt;
+    if (ResolveInputType(config, required) == GraphType::HYPERGRAPH) {
+        CreateHypergraphReader(config.format, config, rank, size);
+        return true;
+    }
+    CreateGraphReader(config.format, config, rank, size);
+    return false;
+}
+
+void ValidateOutputFormats(const OutputGraphConfig& config, const GraphType type) {
+    for (const auto format: config.formats) {
+        if (!GetGraphFormatFactory(format)->CanWrite(type)) {
+            if (format == FileFormat::HMETIS_DIRECTED && type == GraphType::HYPERGRAPH) {
+                throw IOError("hmetis-directed does not support hypergraphs; use hmetis instead");
+            }
+            std::stringstream error;
+            error << "output format " << format << " does not support writing " << TypeName(type);
+            if (type == GraphType::HYPERGRAPH) {
+                error << "; choose hmetis or zoltan (or coordinates/noop)";
+            }
+            throw IOError(error.str());
+        }
+        if (format == FileFormat::ZOLTAN) {
+            ZoltanWriter::ValidateOutputConfig(config);
+        }
+    }
+}
+
+void ValidateIOConfiguration(PGeneratorConfig& config, const PEID rank, const PEID size) {
+    switch (config.generator) {
+        case GeneratorType::H_GNM:
+        case GeneratorType::H_GNP:
+        case GeneratorType::HRGG_2D:
+        case GeneratorType::H_RHG:
+        case GeneratorType::CIGAM:
+            config.is_hypergraph = true;
+            break;
+        case GeneratorType::FILE:
+            config.is_hypergraph = ProbeInput(config.input_graph, config.is_hypergraph, rank, size);
+            break;
+        default:
+            if (config.is_hypergraph)
+                throw IOError("selected graph generator does not produce hypergraphs");
+    }
+    ValidateOutputFormats(config.output_graph, config.is_hypergraph ? GraphType::HYPERGRAPH : GraphType::GRAPH);
+}
 
 std::vector<SInt> ReadExplicitVertexDistribution(const std::string& filename, const bool is_prefix_sum) {
     MappedFileToker toker(filename);
@@ -142,8 +229,6 @@ std::vector<SInt> ReadExplicitVertexDistribution(const std::string& filename, co
 
     return number_of_vertices;
 }
-
-} // namespace
 
 GraphFragment ReadGraphFragment(
     GraphReader& reader, const GraphRepresentation representation, const InputGraphConfig& config, const PEID rank,
@@ -239,9 +324,15 @@ void WriteGraph(GraphWriter& writer, const OutputGraphConfig& config, const bool
 
     const std::string filename = config.distributed ? config.filename + "." + std::to_string(rank) : config.filename;
 
-    // Overwrite file if it already exists
-    if (rank == 0) {
-        std::ofstream out(filename);
+    // Each rank owns its fragment. Only rank zero creates the shared output file.
+    bool opened = true;
+    if (config.distributed || rank == 0) {
+        const std::ofstream out(filename);
+        opened = static_cast<bool>(out);
+    }
+    MPI_Allreduce(MPI_IN_PLACE, &opened, 1, MPI_C_BOOL, MPI_LAND, comm);
+    if (!opened) {
+        throw IOError("cannot open output for " + config.filename);
     }
 
     if (config.distributed) {
@@ -250,12 +341,12 @@ void WriteGraph(GraphWriter& writer, const OutputGraphConfig& config, const bool
         // systems
 
         if (output) {
-            std::cout << "Writing graph to [" << filename << ".0";
+            std::cout << "Writing graph to [" << config.filename << ".0";
             if (size > 2) {
                 std::cout << ", ...";
             }
             if (size > 1) {
-                std::cout << ", " << filename << "." << size - 1;
+                std::cout << ", " << config.filename << "." << size - 1;
             }
             std::cout << "] ... " << std::flush;
         }

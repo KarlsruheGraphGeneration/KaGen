@@ -9,14 +9,20 @@
 
 #include "kagen/kagen.h"
 
+#include <sys/types.h>
+
 #include <iostream>
 #include <limits>
 #include <ostream>
 #include <sstream>
 #include <string>
 #include <unordered_map>
+#include <variant>
 
 namespace kagen {
+//! Internal: the result of a generator whose kind is only known at runtime (e.g., the CLI or file input).
+using GeneratedInstance = std::variant<Graph, Hypergraph>;
+
 enum class OutputHeader {
     ALWAYS,
     ROOT,
@@ -39,6 +45,10 @@ struct ImageMeshConfig {
     SInt                 rows_per_pe          = 0;
 };
 
+
+std::unordered_map<std::string, HypergraphEdgeDistribution> GetHypergraphEdgeDistributionMap();
+std::unordered_map<std::string, HypergraphVertexDistribution> GetHypergraphVertexDistributionMap();
+
 struct InputGraphConfig {
     std::string       filename                            = "";
     FileFormat        format                              = FileFormat::EXTENSION;
@@ -54,6 +64,8 @@ struct InputGraphConfig {
 
     bool drop_vertex_weights = false;
     bool drop_edge_weights   = false;
+    HypergraphEdgeDistribution hyperedge_distribution = HypergraphEdgeDistribution::BALANCE_EDGES;
+    HypergraphVertexDistribution hypervertex_distribution = HypergraphVertexDistribution::BALANCE_VERTICES;
 };
 
 struct VertexWeightConfig {
@@ -72,6 +84,7 @@ struct OutputGraphConfig {
     std::string             filename    = "out";
     bool                    extension   = false;
     std::vector<FileFormat> formats     = {FileFormat::EDGE_LIST};
+    bool                    formats_explicit = false; // Set by the CLI when -f is supplied.
     OutputHeader            header      = OutputHeader::ROOT;
     bool                    distributed = false;
     int                     width       = 64;
@@ -101,6 +114,36 @@ struct Graph500RMATDefaults {
     static constexpr double a = 0.57;
     static constexpr double b = 0.19;
     static constexpr double c = 0.19;
+};
+// Handles behavior of by hyperballs partially covered cells
+enum class PartialCellMode : std::uint8_t {
+    // Estimates number of vertices in cell covered by hyperball
+    // Samples range from cell vertices containing estimated number of vertices
+    EstimateByCoverageRange,
+
+    // Estimates number of vertices in cell covered by hyperball
+    // Samples that number of vertices in cell uniformly from cell vertices
+    EstimateByCoverageFloyd,
+
+    // Does distance checks for all vertices in cells
+    // partially covered by hyperedge
+    GenerateAndCheck
+};
+
+// Selects the CIGAM rank and edge-count generation strategy.
+enum class CIGAMMode : uint8_t {
+    // Paper-accurate implementation:
+    // sample IID prestige values, sort them, and generate each block
+    // according to the original CIGAM sampling algorithm.
+    PAPER,
+
+    // Scalable deterministic-quantile prestige profile with exact
+    // binomial block counts.
+    EXACT,
+
+    // Scalable deterministic-quantile prestige profile with
+    // Poissonized range counts.
+    APPROX,
 };
 
 // Configuration for the generator.
@@ -171,9 +214,66 @@ struct PGeneratorConfig {
     // Edge weights
 
     OutputGraphConfig output_graph{};
+
+    // Hypergraphs
+    bool debug         = false;
+    bool is_hypergraph = false; // If true, the generator produces hyperedge_offsets
+                                // hyperedge_pins instead of graph edges.
+    SInt size_dist_pin_budget  = 0;
+    SInt size_dist_lower_bound = 2;
+    SInt size_dist_upper_bound =
+        0; // Total expected number of pins for hypergraph. Controls hyperedge size distribution
+
+    // Geometric Hypergraphs
+    bool   random_radius             = false; // If true, sample random radii from distribution
+    double min_hyperedge_radius      = -1.0;  // Minimum hyperedge radius for radius distribution (-1 symbolizes unset)
+    double max_hyperedge_radius      = -1.0;  // Maximum hyperedge radius for radius distribution (-1 symbolizes unset)
+    double hyperedge_radius_exponent = 2.5;   // Exponent
+                                            // controlling hyperedge radius distributions TODO: Adapt for other distributions
+    PartialCellMode partial_cell_mode =
+        PartialCellMode::GenerateAndCheck; // Controls how cells partially covered by hyperball are generated
+    double quantile = 0.95;                // Controls size of cells depending on hyperedge radius distribution
+
+    double center_plexp = -1;               // Power law exponent for hyperedge center distribution in HRHG
+
+    // Erdos Renyi
+
+    double                   size_dist_alpha = 0.9; 
+    std::vector<long double> size_probabilities;
+    std::string              size_probabilities_file;
+    std::vector<long double> size_expected_counts;
+    std::string              size_expected_counts_file;
+    double                   edge_budget             = 0.0;
+    double                   size_decay              = 0.0;
+    bool                     approx                  = false;
+    // Exact-style Erdos-Renyi modes: keep counts exact (CountInt) while they fit comfortably in 128 bits and use
+    // accurate logarithms beyond that (hgnm, hgnp exact; CIGAM exact and paper).
+    bool                     hybrid_counts           = false;
+    bool                     size_dist_deterministic = false;
+    bool                     allow_duplicates        = false;
+
+    // CIGAM specific parameters
+    CIGAMMode                cigam_mode   = CIGAMMode::EXACT;
+    double                   cigam_lambda = 0.0;
+    std::vector<long double> cigam_c;
+    std::vector<long double> cigam_breakpoints;
+    std::vector<SInt>        cigam_sizes;
+
+    /*
+     * Sets config.k if k == 0 to PEID size, else does nothing.
+     */
+    void setChunkSizeIfMissing(PEID size) {
+        if (this->k == 0) {
+            this->k = static_cast<SInt>(size);
+        }
+    }
 };
 
 void PrintHeader(const PGeneratorConfig& config);
+
+std::unordered_map<std::string, CIGAMMode> GetCIGAMModeMap();
+
+std::ostream& operator<<(std::ostream& out, CIGAMMode mode);
 
 std::unordered_map<std::string, OutputHeader> GetOutputHeaderMap();
 

@@ -7,6 +7,7 @@
 
 #include <exception>
 #include <memory>
+#include <vector>
 
 namespace kagen {
 class Generator {
@@ -15,15 +16,21 @@ public:
 
     Generator* Generate(GraphRepresentation representation);
 
-    void GenerateEdgeWeights(EdgeWeightConfig weight_config, MPI_Comm comm);
+    virtual void GenerateEdgeWeights(EdgeWeightConfig weight_config, MPI_Comm comm);
 
-    void GenerateVertexWeights(VertexWeightConfig weight_config, MPI_Comm comm);
+    virtual void GenerateVertexWeights(VertexWeightConfig weight_config, MPI_Comm comm);
 
     Generator* Finalize(MPI_Comm comm);
 
-    SInt GetNumberOfEdges() const;
+    virtual SInt GetNumberOfEdges() const;
 
+    //! The generated graph; throws for hypergraph generators (use TakeInstance()).
     Graph Take();
+
+    //! The generated graph or hypergraph.
+    virtual GeneratedInstance TakeInstance();
+
+    virtual bool IsHypergraph() const { return false; }
 
     virtual void PermuteVertices(const PGeneratorConfig& config, MPI_Comm comm);
 
@@ -75,7 +82,35 @@ protected:
     Edgelist            nonlocal_edges_;
 
 private:
-    void Reset();
+    virtual void Reset();
+};
+
+// Native incidence generators own a Hypergraph throughout generation.
+class HypergraphGenerator : public virtual Generator {
+public:
+    GeneratedInstance TakeInstance() final;
+    bool IsHypergraph() const final { return true; }
+    SInt GetNumberOfEdges() const final;
+
+    void GenerateEdgeWeights(EdgeWeightConfig weight_config, MPI_Comm comm) final;
+
+    void GenerateVertexWeights(VertexWeightConfig weight_config, MPI_Comm comm) final;
+
+protected:
+    void GenerateEdgeList() final;
+
+    void SetVertexRange(SInt first, SInt end) {
+        hypergraph_.vertex_range = {first, end};
+    }
+
+    void PushCoordinate(HPFloat x, HPFloat y) {
+        hypergraph_.coordinates.first.emplace_back(x, y);
+    }
+
+    Hypergraph hypergraph_;
+
+private:
+    void Reset() final;
 };
 
 class ConfigurationError : public std::exception {
@@ -92,8 +127,8 @@ private:
 
 class EdgeListOnlyGenerator : virtual Generator {
 public:
-    void GenerateCSR() final;
-    void FinalizeCSR(MPI_Comm comm) final;
+    void GenerateCSR() override;
+    void FinalizeCSR(MPI_Comm comm) override;
 };
 
 class CSROnlyGenerator : virtual Generator {
@@ -109,6 +144,10 @@ public:
     virtual PGeneratorConfig NormalizeParameters(PGeneratorConfig config, PEID rank, PEID size, bool output) const;
 
     virtual std::unique_ptr<Generator> Create(const PGeneratorConfig& config, PEID rank, PEID size) const = 0;
+    virtual std::unique_ptr<Generator>
+    CreateCollectively(const PGeneratorConfig& config, PEID rank, PEID size, MPI_Comm) const {
+        return Create(config, rank, size);
+    }
 
 protected:
     void EnsureSquarePowerOfTwoChunkSize(PGeneratorConfig& config, PEID size, bool output) const;

@@ -6,6 +6,8 @@
  *
  * All rights reserved. Published under the BSD-2 license in the LICENSE file.
  ******************************************************************************/
+#include "kagen.h"
+
 #include "kagen/context.h"
 #include "kagen/definitions.h"
 #include "kagen/external_memory_facade.h"
@@ -14,7 +16,9 @@
 #include <mpi.h>
 
 #include "CLI11.h"
+#include <cmath>
 #include <iostream>
+#include <limits>
 
 using namespace kagen;
 
@@ -22,7 +26,7 @@ void PrintVersion() {
     int rank;
     MPI_Comm_rank(MPI_COMM_WORLD, &rank);
     if (rank == ROOT) {
-        std::cout << BuildDescription() << std::endl;
+        std::cout << BuildDescription() << '\n';
     }
 }
 
@@ -99,6 +103,265 @@ void SetupCommandLineArguments(CLI::App& app, PGeneratorConfig& config) {
     auto add_option_avg_deg = [&](CLI::App* cmd) {
         return cmd->add_option("-d,--avg-deg", config.avg_degree, "Average vertex degree");
     };
+    auto set_hypergraph_generator = [&](const GeneratorType generator) {
+        return [&config, generator] {
+            config.generator     = generator;
+            config.is_hypergraph = true;
+            if (!config.output_graph.formats_explicit) config.output_graph.formats = {FileFormat::HMETIS};
+        };
+    };
+
+    auto add_hypergraph_nm = [&](CLI::App* cmd) {
+        add_option_n(cmd)->required();
+        add_option_m(cmd)->required();
+    };
+
+    auto set_random_radius = [&config](const std::string&) {
+        config.random_radius = true;
+    };
+
+    auto add_option_pin_budget = [&](CLI::App* cmd) {
+        auto* exact_option =
+            cmd->add_option("--pin-budget", config.size_dist_pin_budget, "Expected total number of pins");
+        auto* log_option = cmd->add_option_function<SInt>(
+            "--PB,--log-pin-budget",
+            [&](const SInt exponent) {
+                config.size_dist_pin_budget = static_cast<SInt>(1) << exponent;
+                config.random_radius        = true;
+            },
+            "Logarithm of the expected total number of pins");
+
+        exact_option->each(set_random_radius);
+        exact_option->excludes(log_option);
+        log_option->excludes(exact_option);
+
+        return log_option;
+    };
+
+    auto add_hyperedge_radius_options = [&](CLI::App* cmd) {
+        auto* radius_mode = cmd->add_option_group("Hyperedge radius mode");
+
+        auto* fixed_radius =
+            radius_mode->add_option("--fixed-radius,-r,--radius", config.r, "Use a constant hyperedge radius");
+
+        auto* radius_exponent = radius_mode->add_option(
+            "--radius-exponent", config.hyperedge_radius_exponent,
+            "Use variable hyperedge radii with the given distribution exponent");
+
+        radius_exponent->each(set_random_radius);
+
+        auto* pin_budget = add_option_pin_budget(radius_mode);
+
+        radius_mode->require_option(1);
+        radius_mode->silent();
+
+        auto* variable_radius_params = cmd->add_option_group("Variable hyperedge radius parameters");
+
+        auto* min_radius = variable_radius_params->add_option(
+            "--minr,--radius-lower-bound", config.min_hyperedge_radius,
+            "Optional lower bound for variable hyperedge radius");
+
+        auto* max_radius = variable_radius_params->add_option(
+            "--maxr,--radius-upper-bound", config.max_hyperedge_radius,
+            "Optional upper bound for variable hyperedge radius");
+
+        auto* min_size = variable_radius_params->add_option(
+            "--lower-size-bound", config.size_dist_lower_bound, "Optional lower bound on expected hyperedge size");
+
+        auto* max_size = variable_radius_params->add_option(
+            "--upper-size-bound", config.size_dist_upper_bound, "Optional upper bound on expected hyperedge size");
+
+        auto* radius_quantile = variable_radius_params->add_option(
+            "--rq,--radius-quantile", config.quantile,
+            "Quantile used to tune the spatial grid for variable hyperedge radii");
+
+        radius_quantile->check(CLI::Range(0.0, 1.0));
+
+        min_radius->excludes(fixed_radius);
+        max_radius->excludes(fixed_radius);
+        min_size->excludes(fixed_radius);
+        max_size->excludes(fixed_radius);
+        radius_quantile->excludes(fixed_radius);
+
+        min_radius->excludes(min_size);
+        min_size->excludes(min_radius);
+
+        max_radius->excludes(max_size);
+        max_size->excludes(max_radius);
+
+        return radius_mode;
+    };
+
+    auto add_partial_cell_mode = [&](CLI::App* cmd) {
+        cmd->add_flag_callback(
+            "--exact,-e", [&config]() { config.partial_cell_mode = PartialCellMode::GenerateAndCheck; },
+            "Generate and check all vertices in boundary cells");
+        cmd->add_flag_callback(
+            "--approx-range", [&config]() { config.partial_cell_mode = PartialCellMode::EstimateByCoverageRange; },
+            "Approximate boundary cells by sampling one random pin range per cell");
+        cmd->add_flag_callback(
+            "--approx-floyd,-a", [&config]() { config.partial_cell_mode = PartialCellMode::EstimateByCoverageFloyd; },
+            "Approximate boundary cells by Floyd-sampling vertices uniformly in cell");
+    };
+
+    auto add_power_of_two_budget = [&](CLI::App* parent, const std::string& group_name, const std::string& exact_flags,
+                                       const std::string& log_flags, double& destination,
+                                       const std::string& quantity_name,
+                                       const bool         required = false) -> std::pair<CLI::Option*, CLI::Option*> {
+        auto* group        = parent->add_option_group(group_name);
+        auto* exact_option = group->add_option(exact_flags, destination, "Expected total number of " + quantity_name)
+                                 ->ignore_case(false);
+
+        auto* log_option =
+            group
+                ->add_option_function<SInt>(
+                    log_flags,
+                    [&](const SInt exponent) {
+                        if (exponent < 0
+                            || exponent > static_cast<SInt>(std::numeric_limits<double>::max_exponent - 1)) {
+                            throw CLI::ValidationError(log_flags, "exponent is outside the supported range");
+                        }
+
+                        destination = std::ldexp(1.0, static_cast<int>(exponent));
+                    },
+                    "Base-2 logarithm of the expected total number of " + quantity_name)
+                ->ignore_case(false);
+
+        exact_option->check(CLI::PositiveNumber);
+        log_option->check(CLI::NonNegativeNumber);
+        exact_option->excludes(log_option);
+        log_option->excludes(exact_option);
+
+        if (required) {
+            group->require_option(1);
+        }
+        group->silent();
+
+        return {exact_option, log_option};
+    };
+
+    auto add_edge_budget = [&](CLI::App* cmd, const bool required = false) {
+        return add_power_of_two_budget(
+            cmd, "Expected hyperedges", "--edge-budget,--eb", "--log-edge-budget,--EB", config.edge_budget,
+            "hyperedges", required);
+    };
+
+    auto add_hyper_size_bounds = [&](CLI::App* cmd) {
+        auto* group = cmd->add_option_group("Hyperedge size bounds");
+        group->add_option("-l,--lower-size-bound", config.size_dist_lower_bound, "Lower bound for hyperedge sizes");
+        group->add_option("-u,--upper-size-bound", config.size_dist_upper_bound, "Upper bound for hyperedge sizes");
+        group->silent();
+        return group;
+    };
+
+    auto add_explicit_hyperedge_sizes = [&](CLI::App* cmd, const std::string& explicit_description,
+                                            const bool required) {
+        const auto min_hyperedge_size = static_cast<SInt>(2);
+        const auto max_hyperedge_size = std::numeric_limits<SInt>::max();
+
+        auto* group = cmd->add_option_group("Hyperedge sizes");
+        auto* lower =
+            group->add_option("-l,--lower-size-bound", config.size_dist_lower_bound, "Lower bound for hyperedge sizes")
+                ->check(CLI::Range(min_hyperedge_size, max_hyperedge_size));
+        auto* upper =
+            group->add_option("-u,--upper-size-bound", config.size_dist_upper_bound, "Upper bound for hyperedge sizes")
+                ->check(CLI::Range(min_hyperedge_size, max_hyperedge_size));
+        auto* sizes = group->add_option("--sizes", config.cigam_sizes, explicit_description)
+                          ->expected(1, -1)
+                          ->check(CLI::Range(min_hyperedge_size, max_hyperedge_size));
+
+        sizes->excludes(lower);
+        sizes->excludes(upper);
+
+        if (required) {
+            group->require_option(1, 2);
+        }
+        group->silent();
+        return group;
+    };
+
+    auto add_approximation_options = [&](CLI::App* cmd) {
+        auto* group = cmd->add_option_group("Approximation");
+        auto* approx = group->add_flag("--approx", config.approx, "Use approximate generation");
+        group->add_flag("--exact", [&config](auto) { config.approx = false; }, "Use exact generation");
+        group
+            ->add_flag(
+                "--hybrid",
+                [&config](auto) {
+                    config.approx        = false;
+                    config.hybrid_counts = true;
+                },
+                "Use exact generation with exact counts below 2^126 and accurate logarithms above")
+            ->excludes(approx);
+        group->silent();
+    };
+
+    auto add_option_hp_floats = [&](CLI::App* cmd) {
+        cmd->add_flag_callback(
+            "--hp-floats", [&config]() { config.hp_floats = 1; }, "Use 80 bit floating point numbers");
+
+        cmd->add_flag_callback(
+            "--no-hp-floats", [&config]() { config.hp_floats = -1; }, "Do not use 80 bit floating point numbers");
+    };
+
+    auto add_hgnm_size_distribution = [&](CLI::App* cmd) {
+        auto* group = cmd->add_option_group("Hyperedge size distribution");
+        auto* alpha = group->add_option("--alpha,--decay", config.size_dist_alpha, "Geometric distribution alpha")
+                          ->check(CLI::Range(0.0, 1.0));
+        auto* deterministic = group->add_flag(
+            "--deterministic-size-distribution", config.size_dist_deterministic,
+            "Use deterministic size counts instead of sampled counts");
+        auto* size_decay =
+            group
+                ->add_option(
+                    "--size-decay", config.size_decay, "Decay parameter for deterministic hyperedge size counts")
+                ->check(CLI::Range(0.0, 1.0));
+        auto* pin_budget = add_option_pin_budget(group);
+
+        pin_budget->excludes(alpha);
+        pin_budget->excludes(deterministic);
+        pin_budget->excludes(size_decay);
+        size_decay->needs(deterministic);
+
+        group->silent();
+        return group;
+    };
+
+    auto add_hgnp_probabilities = [&](CLI::App* cmd) {
+        auto* probabilities = cmd->add_option_group("Probabilities");
+        add_option_p(probabilities);
+        probabilities
+            ->add_option(
+                "--size-probs", config.size_probabilities,
+                "Comma-separated probabilities by hyperedge size, starting at lower-size-bound")
+            ->delimiter(',');
+        probabilities
+            ->add_option(
+                "--size-probs-file", config.size_probabilities_file,
+                "File with one probability per line, starting at lower-size-bound")
+            ->check(CLI::ExistingFile);
+        probabilities
+            ->add_option(
+                "--size-expected", config.size_expected_counts,
+                "Expected hyperedge counts by size, starting at lower-size-bound")
+            ->delimiter(',');
+        probabilities
+            ->add_option(
+                "--size-expected-file", config.size_expected_counts_file,
+                "File with one expected hyperedge count per line, starting at lower-size-bound")
+            ->check(CLI::ExistingFile);
+
+        auto* budget_params = probabilities->add_option_group("Budget Parameters");
+        add_edge_budget(budget_params);
+        add_option_pin_budget(budget_params);
+        budget_params
+            ->add_option("--sd,--size-decay", config.size_decay, "Geometric decay parameter for expected counts")
+            ->check(CLI::Range(0.0, 1.0));
+
+        probabilities->require_option(1);
+        probabilities->silent();
+        return probabilities;
+    };
 
     // Use 40 characters width for help
     auto formatter = std::make_shared<CLI::Formatter>();
@@ -119,12 +382,14 @@ void SetupCommandLineArguments(CLI::App& app, PGeneratorConfig& config) {
     // General parameters
     app.add_option(
            "--external-k,--external-num-chunks", config.external.num_chunks,
-           "Number of chunks for generating the graph in external memory mode. Set to '1' to disable external memory "
+           "Number of chunks for generating the graph in external memory mode. Set to '1' to disable external "
+           "memory "
            "mode.")
         ->capture_default_str();
     app.add_option(
            "--external-T,--external-tmp-directory", config.external.tmp_directory,
-           "Directory for temporary buffer files (requires free space between ~1x to ~2x the final graph size).")
+           "Directory for temporary buffer files (requires free space between ~1x to ~2x the final graph "
+           "size).")
         ->capture_default_str();
     app.add_flag(
         "!--external-avoid-extra-writes", config.external.cache_aggregated_chunks,
@@ -135,11 +400,13 @@ void SetupCommandLineArguments(CLI::App& app, PGeneratorConfig& config) {
     app.add_flag("-V,--validate", config.validate_simple_graph)
         ->description(
             R"(Validate that the generated graph is undirected and does not have duplicated edges or inconsistent edge weights.
-This is mostly useful for experimental graph generators or when using KaGen to load graphs from disk.)");
+This is mostly useful for experimental graph generators or when using KaGen to load graphs from disk.
+For hypergraphs, checks incidence arrays, vertex IDs, duplicate pins and model-specific duplicate hyperedges.)");
     app.add_flag(
         "--skip-postprocessing", config.skip_postprocessing,
         "Skip postprocessing (repair inconsistency due to floating point inaccuracies etc.)");
     app.add_option("-s,--seed", config.seed, "Seed for PRNG (must be the same on all PEs)");
+    app.add_flag("--debug", config.debug, "Enable debug output");
     auto* stats_group = app.add_option_group("Statistics output");
     stats_group->add_option("--stats", config.statistics_level)
         ->transform(CLI::CheckedTransformer(GetStatisticsLevelMap()).description(""))
@@ -157,7 +424,8 @@ This is mostly useful for experimental graph generators or when using KaGen to l
                 config.statistics_level = StatisticsLevel::ADVANCED;
             }
         },
-        "Controls how much statistics on the generated graph gets calculated; pass flag multiple times to increase "
+        "Controls how much statistics on the generated graph gets calculated; pass flag multiple times to "
+        "increase "
         "extend");
     stats_group->silent();
 
@@ -165,7 +433,8 @@ This is mostly useful for experimental graph generators or when using KaGen to l
     app.add_option("-k,--num-chunks", config.k, "Number of chunks used for graph generation");
     app.add_option(
         "--automatic-num-chunks-imbalance-threshold", config.max_vertex_imbalance,
-        "Controls the trade-off between vertex imbalance and number of chunks when deducing the number of chunks "
+        "Controls the trade-off between vertex imbalance and number of chunks when deducing the number of "
+        "chunks "
         "automatically");
     app.add_flag("-C,--coordinates", config.coordinates, "Generate coordinates (geometric generators only)");
 
@@ -271,6 +540,180 @@ This is mostly useful for experimental graph generators or when using KaGen to l
         params->silent();
     }
 
+    { // Hyper RGG2D
+        auto* cmd = app.add_subcommand("hrgg2d", "2D Random Geometric Graph adapted for Hypergraphs");
+        cmd->alias("hrgg_2d")->alias("hrgg-2d");
+        cmd->callback(set_hypergraph_generator(GeneratorType::HRGG_2D));
+
+        auto* params = cmd->add_option_group("Parameters");
+        add_hypergraph_nm(params);
+        params->silent();
+
+        auto* hyperedge_dist_options = cmd->add_option_group("Hyperedge Distribution options");
+
+        add_hyperedge_radius_options(hyperedge_dist_options);
+
+        add_partial_cell_mode(cmd);
+    }
+
+    { // Hyper RHG
+        auto* cmd = app.add_subcommand("hrhg", "Random Hyperbolic Hypergraph");
+        cmd->callback(set_hypergraph_generator(GeneratorType::H_RHG));
+
+        add_option_hp_floats(cmd);
+        add_option_gamma(cmd)->required();
+
+        auto* params = cmd->add_option_group("Parameters");
+        add_hypergraph_nm(params);
+
+        params->add_option(
+            "--center-g", config.center_plexp,
+            "Power-law exponent for hyperedge-center radial distribution (default: same as vertex power-law exponent)");
+        params->silent();
+
+        auto* hyperedge_dist_options = cmd->add_option_group("Hyperedge Distribution options");
+
+        add_hyperedge_radius_options(hyperedge_dist_options);
+
+        add_partial_cell_mode(cmd);
+    }
+
+    { // Hyper GNM
+        auto* cmd = app.add_subcommand("hgnm", "Erdos-Renyi Hypergraph G(n,m)");
+        cmd->alias("h-gnm")->alias("h_gnm");
+        cmd->callback(set_hypergraph_generator(GeneratorType::H_GNM));
+
+        auto* params = cmd->add_option_group("Parameters");
+        add_hypergraph_nm(params);
+        add_hyper_size_bounds(params);
+        add_hgnm_size_distribution(params);
+        add_approximation_options(cmd);
+
+        cmd->add_flag(
+            "--allow-duplicate-hyperedges", config.allow_duplicates,
+            "Allow duplicate hyperedges instead of rejecting them (exact and approximate mode)");
+        params->silent();
+    }
+
+    { // Hyper GNP
+        auto* cmd = app.add_subcommand("hgnp", "Erdos-Renyi Hypergraph G(n,p)");
+        cmd->alias("h-gnp")->alias("h_gnp")->alias("hyper_gnp")->alias("hyper-gnp");
+        cmd->callback(set_hypergraph_generator(GeneratorType::H_GNP));
+
+        auto* params = cmd->add_option_group("Parameters");
+        add_option_n(params)->required();
+        add_explicit_hyperedge_sizes(params, "Explicit HGNP hyperedge sizes", false);
+        add_approximation_options(cmd);
+
+        cmd->add_flag(
+            "--allow-duplicate-hyperedges", config.allow_duplicates,
+            "Allow duplicate hyperedges instead of rejecting them (exact and approximate mode)");
+        params->silent();
+
+        add_hgnp_probabilities(cmd);
+    }
+    { // CIGAM
+        auto* cmd = app.add_subcommand("cigam", "CIGAM Hypergraph Generator");
+
+        cmd->callback(set_hypergraph_generator(GeneratorType::CIGAM));
+
+        add_option_n(cmd)->required();
+
+        auto* size_group = add_explicit_hyperedge_sizes(cmd, "Explicit CIGAM hyperedge sizes", true);
+        size_group->get_option("-l")->description("Minimum hyperedge size");
+        size_group->get_option("-u")->description("Maximum hyperedge size");
+
+        auto* model_group = cmd->add_option_group("CIGAM model");
+
+        model_group->add_option("--lambda", config.cigam_lambda, "Truncated-exponential prestige parameter")
+            ->required()
+            ->check(CLI::PositiveNumber);
+
+        model_group->add_option("--c", config.cigam_c, "Density parameters, one per layer")
+            ->required()
+            ->expected(1, -1)
+            ->check(
+                CLI::Validator(
+                    [](const std::string& value) {
+                        const long double c = std::stold(value);
+
+                        if (!std::isfinite(c) || c <= 1.0L) {
+                            return std::string(
+                                "CIGAM density parameters "
+                                "must be finite and greater than 1");
+                        }
+
+                        return std::string{};
+                    },
+                    "finite c > 1"));
+
+        model_group
+            ->add_option(
+                "--breakpoints", config.cigam_breakpoints,
+                "Layer breakpoints in (0,1], "
+                "strictly increasing, last equal to 1")
+            ->required()
+            ->expected(1, -1)
+            ->check(
+                CLI::Validator(
+                    [](const std::string& value) {
+                        const long double breakpoint = std::stold(value);
+
+                        if (!std::isfinite(breakpoint) || breakpoint <= 0.0L || breakpoint > 1.0L) {
+                            return std::string(
+                                "CIGAM breakpoints must be "
+                                "finite and lie in (0,1]");
+                        }
+
+                        return std::string{};
+                    },
+                    "finite 0 < H <= 1"));
+
+        model_group->silent();
+
+        auto* mode_group = cmd->add_option_group("Generation mode");
+
+        mode_group->add_option("--mode", config.cigam_mode, "CIGAM generation mode")
+            ->transform(CLI::CheckedTransformer(GetCIGAMModeMap(), CLI::ignore_case))
+            ->description(
+                R"(Selects the CIGAM generation strategy:
+  - paper:  sampled IID prestige ranks and paper-reference generation
+  - exact:  deterministic quantile ranks with binomial block counts
+  - approx: deterministic quantile ranks with Poissonized range counts)")
+            ->capture_default_str();
+
+        mode_group->add_flag(
+            "--hybrid", config.hybrid_counts,
+            "exact and paper modes: exact counts below 2^126, accurate logarithms above");
+
+        mode_group->silent();
+
+        /*
+         * Target output volume.
+         *
+         * These two groups are individually optional. Validation after parsing
+         * determines whether the chosen combination is supported.
+         */
+        const auto [edge_budget, log_edge_budget] = add_edge_budget(cmd);
+
+        /*
+         * Neither target is mandatory at CLI parsing time because paper mode
+         * may be controlled directly through c.
+         */
+        edge_budget->group("");
+        log_edge_budget->group("");
+
+        /*
+         * Optional size weighting when multiple hyperedge sizes are used.
+         */
+        cmd->add_option("--size-decay", config.size_decay, "Geometric weighting across configured hyperedge sizes")
+            ->check(CLI::Range(0.0, 1.0));
+
+        cmd->add_flag(
+            "--allow-duplicate-hyperedges", config.allow_duplicates,
+            "Allow duplicate hyperedges instead of rejecting them (exact and paper mode; approx mode always allows "
+            "them)");
+    }
 #ifdef KAGEN_CGAL_FOUND
     { // RDG2D
         auto* cmd = app.add_subcommand("rdg2d", "2D Random Delaunay Graph");
@@ -278,7 +721,8 @@ This is mostly useful for experimental graph generators or when using KaGen to l
         cmd->callback([&] { config.generator = GeneratorType::RDG_2D; });
         cmd->add_flag(
             "--periodic", config.periodic,
-            "Enables the periodic boundary condition. Can yield unexpected results when using less than 9 PEs.");
+            "Enables the periodic boundary condition. Can yield unexpected results when using less than 9 "
+            "PEs.");
 
         auto* params = cmd->add_option_group("Parameters");
         add_option_n(params);
@@ -306,7 +750,8 @@ This is mostly useful for experimental graph generators or when using KaGen to l
         cmd->callback([&] { config.generator = GeneratorType::GRID_2D; });
         cmd->add_flag(
             "--periodic", config.periodic,
-            "Enables the periodic boundary condition. Can yield unexpected results when using less than 9 PEs.");
+            "Enables the periodic boundary condition. Can yield unexpected results when using less than 9 "
+            "PEs.");
 
         add_option_x(cmd)->required();
         add_option_y(cmd)->required();
@@ -324,7 +769,8 @@ This is mostly useful for experimental graph generators or when using KaGen to l
         cmd->callback([&] { config.generator = GeneratorType::GRID_3D; });
         cmd->add_flag(
             "--periodic", config.periodic,
-            "Enables the periodic boundary condition. Can yield unexpected results when using less than 9 PEs.");
+            "Enables the periodic boundary condition. Can yield unexpected results when using less than 9 "
+            "PEs.");
 
         add_option_x(cmd)->required();
         add_option_y(cmd)->required();
@@ -375,7 +821,8 @@ This is mostly useful for experimental graph generators or when using KaGen to l
         auto* cmd = app.add_subcommand("rhg", "Random Hyperbolic Graph");
         cmd->callback([&] { config.generator = GeneratorType::RHG; });
         cmd->add_flag("--query-both", config.query_both, "Generate reverse cut edges communication-free (slow!)");
-        cmd->add_flag("--hp-floats,!--no-hp-floats", config.hp_floats, "Use 80 bit floating point numbers");
+
+        add_option_hp_floats(cmd);
         add_option_gamma(cmd)->required();
 
         auto* params = cmd->add_option_group("Parameters");
@@ -444,7 +891,8 @@ This is mostly useful for experimental graph generators or when using KaGen to l
             ->check(CLI::ExistingFile);
         cmd->add_option("--distribution", config.input_graph.distribution)
             ->transform(CLI::CheckedTransformer(GetGraphDistributionMap()).description(""))
-            ->description(R"(The following options for how to distribute the static graph across PEs are available:
+            ->description(
+                R"(The following options for how to distribute the static graph across PEs are available:
   - balance-vertices: assign roughly the same number of nodes to each PE
   - balance-edges:    assign roughly the same number of edges to each PE by assigning consecutive vertices to a PE until the number of incident edges is >= m/<nproc>
   - explicit:         explicitly specify the number of vertices on each PE through a text file specified via the --explicit-distribution=<filename> option)");
@@ -459,10 +907,19 @@ This is mostly useful for experimental graph generators or when using KaGen to l
             ->transform(CLI::CheckedTransformer(GetInputFormatMap()).description(""))
             ->description(R"(The following file formats are supported:
   - metis:          text format used by METIS
+  - hmetis:         native hypergraph format (0, 1, 10, 11)
   - parhip:         binary format used by ParHIP
   - plain-edgelist: text file containing one edge per line, separated by spaces or tabs, starting at 0)");
         cmd->add_flag("--drop-vertex-weights", config.input_graph.drop_vertex_weights, "Drop vertex weights");
         cmd->add_flag("--drop-edge-weights", config.input_graph.drop_edge_weights, "Drop edge weights");
+        cmd->add_option(
+               "--hyperedge-distribution", config.input_graph.hyperedge_distribution,
+               "Hypergraph input: balance-edges or balance-pins")
+            ->transform(CLI::CheckedTransformer(GetHypergraphEdgeDistributionMap()));
+        cmd->add_option(
+               "--hypervertex-distribution", config.input_graph.hypervertex_distribution,
+               "Hypergraph input: balance-vertices or balance-degrees")
+            ->transform(CLI::CheckedTransformer(GetHypergraphVertexDistributionMap()));
 
         cmd->add_option("--input-vtx-width", config.input_graph.vtx_width, "")->capture_default_str();
         cmd->add_option("--input-adjncy-width", config.input_graph.adjncy_width, "")->capture_default_str();
@@ -473,6 +930,7 @@ This is mostly useful for experimental graph generators or when using KaGen to l
     // IO options
     app.add_option("-o,--output", config.output_graph.filename, "Output filename");
     app.add_option("-f,--output-format", config.output_graph.formats)
+        ->each([&config](const std::string&) { config.output_graph.formats_explicit = true; })
         ->transform(CLI::CheckedTransformer(GetOutputFormatMap()).description(""))
         ->description(R"(File formats for the generated graph, available formats are:
   - noop:            do not save the generated graph
@@ -480,6 +938,7 @@ This is mostly useful for experimental graph generators or when using KaGen to l
   - binary-edgelist: binary file containing the generated edges
   - metis:           format used by METIS
   - hmetis:          format used by hMETIS
+  - zoltan:          native hypergraph text format used by Zoltan (.hg)
   - parhip:          binary format used by ParHIP
   - dot:             GraphViz format
   - xtrapulp:        format used by XtraPuLP
@@ -526,29 +985,42 @@ This is mostly useful for experimental graph generators or when using KaGen to l
 
 int main(int argc, char* argv[]) {
     MPI_Init(&argc, &argv);
+    try {
+        // Parse parameters
+        PGeneratorConfig config;
+        CLI::App         app("KaGen: Karlsruhe Graph Generator");
+        SetupCommandLineArguments(app, config);
+        CLI11_PARSE(app, argc, argv);
 
-    // Parse parameters
-    PGeneratorConfig config;
-    CLI::App         app("KaGen: Karlsruhe Graph Generator");
-    SetupCommandLineArguments(app, config);
-    CLI11_PARSE(app, argc, argv);
+        // Coordinates output format implies --coordinates
+        if (std::find(config.output_graph.formats.begin(), config.output_graph.formats.end(), FileFormat::COORDINATES)
+            != config.output_graph.formats.end()) {
+            config.coordinates = true;
+        }
 
-    // Coordinates output format implies --coordinates
-    if (std::find(config.output_graph.formats.begin(), config.output_graph.formats.end(), FileFormat::COORDINATES)
-        != config.output_graph.formats.end()) {
-        config.coordinates = true;
+        // If use more than one output format, always make output filenames distinct by appending the default
+        // extension
+        if (config.output_graph.formats.size() > 1) {
+            config.output_graph.extension = true;
+        }
+
+        if (config.external.num_chunks > 1) {
+            GenerateExternalMemoryToDisk(config, MPI_COMM_WORLD);
+        } else {
+            GenerateInMemoryToDisk(config, MPI_COMM_WORLD);
+        }
+
+        MPI_Finalize();
+        return EXIT_SUCCESS;
+    } catch (const CLI::ParseError& e) {
+        std::cerr << "Fatal error: " << e.what() << '\n';
+    } catch (const std::exception& e) {
+        std::cerr << "Fatal std::exception: " << e.what() << '\n';
+        MPI_Abort(MPI_COMM_WORLD, 1);
+    } catch (...) {
+        std::cerr << "Fatal non-std exception\n";
+        MPI_Abort(MPI_COMM_WORLD, 1);
     }
-
-    // If use more than one output format, always make output filenames distinct by appending the default extension
-    if (config.output_graph.formats.size() > 1) {
-        config.output_graph.extension = true;
-    }
-
-    if (config.external.num_chunks > 1) {
-        GenerateExternalMemoryToDisk(config, MPI_COMM_WORLD);
-    } else {
-        GenerateInMemoryToDisk(config, MPI_COMM_WORLD);
-    }
-
-    return MPI_Finalize();
+    MPI_Finalize();
+    return EXIT_FAILURE;
 }
