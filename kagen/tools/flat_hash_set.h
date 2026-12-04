@@ -3,18 +3,17 @@
  *
  * Open-addressing hash set for 64-bit integer keys with linear probing.
  *
- * Keys are spread over the table with the 64-bit finalizer "fmix64" of
- * MurmurHash3 by Austin Appleby. MurmurHash3 "was written by Austin Appleby,
- * and is placed in the public domain. The author hereby disclaims copyright to
- * this source code." (https://github.com/aappleby/smhasher,
- * src/MurmurHash3.cpp). The finalizer below reproduces its shifts and
- * multipliers; everything else in this file is original KaGen code.
+ * Keys are mapped to slots by multiplicative ("Fibonacci") hashing: the top
+ * bits of key * floor(2^64 / phi), see D. E. Knuth, "The Art of Computer
+ * Programming, Vol. 3: Sorting and Searching", 2nd ed., Addison-Wesley, 1998,
+ * Section 6.4. The implementation is original KaGen code.
  *
  * Published under the BSD-2 license in the LICENSE file.
  ******************************************************************************/
 #pragma once
 
 #include <algorithm>
+#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <iterator>
@@ -128,7 +127,7 @@ public:
         }
 
         const std::size_t mask = slots_.size() - 1;
-        for (std::size_t slot = Hash(key) & mask;; slot = (slot + 1) & mask) {
+        for (std::size_t slot = Slot(key);; slot = (slot + 1) & mask) {
             if (slots_[slot] == key) {
                 return true;
             }
@@ -152,7 +151,7 @@ public:
         }
 
         const std::size_t mask = slots_.size() - 1;
-        for (std::size_t slot = Hash(key) & mask;; slot = (slot + 1) & mask) {
+        for (std::size_t slot = Slot(key);; slot = (slot + 1) & mask) {
             if (slots_[slot] == key) {
                 return {const_iterator(this, slot), false};
             }
@@ -177,14 +176,9 @@ private:
     static constexpr std::size_t   kMinCapacity     = 16;
     static constexpr std::size_t   kShrinkThreshold = 1024;
 
-    //! MurmurHash3 fmix64 (public domain, see the file header).
-    static std::uint64_t Hash(std::uint64_t key) {
-        key ^= key >> 33;
-        key *= 0xff51afd7ed558ccdULL;
-        key ^= key >> 33;
-        key *= 0xc4ceb9fe1a85ec53ULL;
-        key ^= key >> 33;
-        return key;
+    //! Multiplicative hashing: the top log2(capacity) bits of key * floor(2^64 / golden ratio).
+    std::size_t Slot(const std::uint64_t key) const {
+        return static_cast<std::size_t>((key * 0x9e3779b97f4a7c15ULL) >> slot_shift_);
     }
 
     //! Smallest power-of-two capacity that keeps the load factor of `count` keys at or below 1/2.
@@ -199,13 +193,14 @@ private:
     void Rehash(const std::size_t capacity) {
         std::vector<std::uint64_t> old(capacity, kEmptySlot);
         old.swap(slots_);
+        slot_shift_ = 64U - static_cast<unsigned>(std::countr_zero(capacity));
 
         const std::size_t mask = slots_.size() - 1;
         for (const std::uint64_t key: old) {
             if (key == kEmptySlot) {
                 continue;
             }
-            std::size_t slot = Hash(key) & mask;
+            std::size_t slot = Slot(key);
             while (slots_[slot] != kEmptySlot) {
                 slot = (slot + 1) & mask;
             }
@@ -214,6 +209,7 @@ private:
     }
 
     std::vector<std::uint64_t> slots_;
+    unsigned                   slot_shift_            = 64;
     std::size_t                size_                  = 0;
     bool                       contains_empty_marker_ = false;
 };
