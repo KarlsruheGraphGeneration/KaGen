@@ -40,7 +40,7 @@ jobs:
     - name: Install dependencies
       run: |
         sudo apt-get update
-        sudo apt-get install -y libsparsehash-dev libboost-dev
+        sudo apt-get install -y libsparsehash-dev
     - name: cmake
       run: >
         cmake -B build -DCMAKE_BUILD_TYPE=${{ matrix.build-mode }}
