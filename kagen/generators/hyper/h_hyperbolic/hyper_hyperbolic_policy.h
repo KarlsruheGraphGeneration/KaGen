@@ -299,9 +299,9 @@ private:
             }
 
             //
-            // Walk outward.
+            // Walk outward, starting with the center's own annulus.
             //
-            for (SInt annulus_id = center_annulus + 1; annulus_id < gen().total_annuli_; ++annulus_id) {
+            for (SInt annulus_id = center_annulus; annulus_id < gen().total_annuli_; ++annulus_id) {
                 const Double min_r = gen().annulus_min_r_[annulus_id];
 
                 //
