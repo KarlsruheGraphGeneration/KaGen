@@ -9,6 +9,8 @@
 #include "kagen/tools/rng_wrapper.h"
 
 #include <algorithm>
+#include <array>
+#include <cmath>
 #include <cstdlib>
 #include <format>
 
@@ -232,35 +234,41 @@ double HyperbolicRadialQuantile(double q, double alpha, double min_r, double max
     return std::acosh((q * (max_cdf - min_cdf)) + min_cdf) / alpha;
 }
 
-struct RadialSample {
-    double r;
-    double sinh_r;
-    double cosh_r;
-    double weight;
-};
+//! Radial distribution of the vertices: density alpha * sinh(alpha * r) / (cosh(alpha * R) - 1) on [0, R].
+struct VertexRadialDistribution {
+    double alpha;
+    double target_r;
+    double cdf_scale; // cosh(alpha * R) - 1
 
-std::vector<RadialSample> BuildRadialSamples(int samples, double alpha, double target_r) {
-    std::vector<RadialSample> out;
-    out.reserve(samples);
+    VertexRadialDistribution(const double alpha_, const double target_r_)
+        : alpha(alpha_),
+          target_r(target_r_),
+          cdf_scale(std::cosh(alpha_ * target_r_) - 1.0) {}
 
-    for (int i = 0; i < samples; ++i) {
-        const double q = (i + 0.5) / samples;
-        const double r = HyperbolicRadialQuantile(q, alpha, 0.0, target_r);
-
-        out.push_back({
-            .r      = r,
-            .sinh_r = std::sinh(r),
-            .cosh_r = std::cosh(r),
-            .weight = 1.0 / samples,
-        });
+    double Cdf(const double r) const {
+        return (std::cosh(alpha * std::clamp(r, 0.0, target_r)) - 1.0) / cdf_scale;
     }
 
-    return out;
-}
+    double Quantile(const double q) const {
+        return std::acosh(1.0 + (std::clamp(q, 0.0, 1.0) * cdf_scale)) / alpha;
+    }
+};
 
+//
+// Expected number of vertices within hyperbolic distance `radius` of a point at radius `center_r`.
+//
+// Vertices with r <= radius - center_r lie fully inside the ball, vertices with r <= center_r - radius or
+// r >= center_r + radius lie fully outside. For the band in between, the fraction of the circle at radius r that
+// lies inside the ball is acos(x) / pi. This band is integrated in the quantile space of the vertex radius (which
+// absorbs the exponentially growing density). The substitution q = qa + (qb - qa) (1 - cos t) / 2 smooths the
+// square-root behavior of acos at both ends of the band, so a composite Gauss-Legendre rule converges quickly.
+// (Midpoint sampling of the quantiles is biased low by several percent where most hyperedges live.)
+//
 double ExpectedPinsForCenterRadius(
-    double center_r, double radius, const PGeneratorConfig& config, double target_r,
-    const std::vector<RadialSample>& samples) {
+    const double center_r, const double radius, const PGeneratorConfig& config,
+    const VertexRadialDistribution& vertices) {
+    const double target_r = vertices.target_r;
+
     if (radius >= center_r + target_r) {
         return static_cast<double>(config.n);
     }
@@ -269,58 +277,64 @@ double ExpectedPinsForCenterRadius(
         return 0.0;
     }
 
-    double expected = 0.0;
+    const double fully_inside = radius > center_r ? vertices.Cdf(radius - center_r) : 0.0;
 
-    // Region 1: all sample radii r with r <= radius - center_r are fully inside.
-    const double full_inside_until = radius - center_r;
+    const double band_begin = std::abs(center_r - radius);
+    const double band_end   = std::min(target_r, center_r + radius);
 
-    auto full_inside_end = std::upper_bound(
-        samples.begin(), samples.end(), full_inside_until,
-        [](double value, const RadialSample& sample) { return value < sample.r; });
-
-    for (auto it = samples.begin(); it != full_inside_end; ++it) {
-        expected += it->weight;
+    if (band_begin >= band_end || center_r <= 0.0) {
+        return static_cast<double>(config.n) * fully_inside;
     }
 
-    // Region 2: only samples with |center_r - r| < radius < center_r + r need acos.
-    const double boundary_begin_r = std::max(0.0, center_r - radius);
-    const double boundary_end_r   = std::min(target_r, center_r + radius);
-
-    auto boundary_begin = std::upper_bound(
-        samples.begin(), samples.end(), boundary_begin_r,
-        [](double value, const RadialSample& sample) { return value < sample.r; });
-
-    auto boundary_end =
-        std::lower_bound(samples.begin(), samples.end(), boundary_end_r, [](const RadialSample& sample, double value) {
-            return sample.r < value;
-        });
-
-    boundary_begin = std::max(boundary_begin, full_inside_end);
+    const double qa = vertices.Cdf(band_begin);
+    const double qb = vertices.Cdf(band_end);
 
     const double center_cosh = std::cosh(center_r);
     const double center_sinh = std::sinh(center_r);
     const double radius_cosh = std::cosh(radius);
 
-    for (auto it = boundary_begin; it != boundary_end; ++it) {
-        const auto& s = *it;
+    auto inside_fraction = [&](const double r) {
+        const double denom = center_sinh * std::sinh(r);
 
-        if (center_sinh <= 0.0 || s.sinh_r <= 0.0) {
-            if (std::abs(center_r - s.r) <= radius) {
-                expected += s.weight;
-            }
-            continue;
+        if (denom <= 0.0) {
+            return std::abs(center_r - r) <= radius ? 1.0 : 0.0;
         }
 
-        const double x = ((center_cosh * s.cosh_r) - radius_cosh) / (center_sinh * s.sinh_r);
+        const double x = ((center_cosh * std::cosh(r)) - radius_cosh) / denom;
 
-        if (x <= -1.0) {
-            expected += s.weight;
-        } else if (x < 1.0) {
-            expected += s.weight * (std::acos(x) / M_PI);
+        return std::acos(std::clamp(x, -1.0, 1.0)) / M_PI;
+    };
+
+    // 8-point Gauss-Legendre rule on [-1, 1].
+    static constexpr std::array<double, 8> nodes{
+        -0.9602898564975363, -0.7966664774136267, -0.5255324099163290, -0.1834346424956498,
+        0.1834346424956498,  0.5255324099163290,  0.7966664774136267,  0.9602898564975363,
+    };
+    static constexpr std::array<double, 8> weights{
+        0.1012285362903763, 0.2223810344533745, 0.3137066458778873, 0.3626837833783620,
+        0.3626837833783620, 0.3137066458778873, 0.2223810344533745, 0.1012285362903763,
+    };
+    constexpr int PANELS = 8;
+
+    double band = 0.0;
+
+    for (int p = 0; p < PANELS; ++p) {
+        const double t0        = M_PI * p / PANELS;
+        const double t1        = M_PI * (p + 1) / PANELS;
+        const double half_span = 0.5 * (t1 - t0);
+        const double mid       = 0.5 * (t0 + t1);
+
+        for (std::size_t i = 0; i < nodes.size(); ++i) {
+            const double t = mid + (half_span * nodes[i]);
+            const double q = qa + (0.5 * (qb - qa) * (1.0 - std::cos(t)));
+
+            band += weights[i] * half_span * inside_fraction(vertices.Quantile(q)) * std::sin(t);
         }
     }
 
-    return static_cast<double>(config.n) * expected;
+    band *= 0.5 * (qb - qa);
+
+    return static_cast<double>(config.n) * (fully_inside + band);
 }
 
 double ExpectedPinsForCenterRadiusGeneratorApprox(
@@ -467,14 +481,14 @@ double IntegrateRadiusQuantileTailAware(const F& f) {
 }
 
 double ExpectedPinsOverRadius(
-    double center_r, double lower, double upper, double exponent, const PGeneratorConfig& config, double target_r,
-    const std::vector<RadialSample>& radial_samples) {
+    double center_r, double lower, double upper, double exponent, const PGeneratorConfig& config,
+    const VertexRadialDistribution& vertices) {
     if (lower <= 0.0 || upper <= 0.0 || lower > upper) {
         throw ConfigurationError("invalid hyperedge radius bounds in expected pin solver");
     }
 
     if (lower == upper) {
-        return ExpectedPinsForCenterRadius(center_r, lower, config, target_r, radial_samples);
+        return ExpectedPinsForCenterRadius(center_r, lower, config, vertices);
     }
 
     const PreparedRadiusDistribution distribution{lower, upper, exponent};
@@ -483,7 +497,7 @@ double ExpectedPinsOverRadius(
 
         const double radius = distribution.Quantile(q);
 
-        return ExpectedPinsForCenterRadius(center_r, radius, config, target_r, radial_samples);
+        return ExpectedPinsForCenterRadius(center_r, radius, config, vertices);
     };
 
     return IntegrateRadiusQuantileTailAware(f);
@@ -507,7 +521,7 @@ double SolveHyperbolicRadiusExponentForExpectedPins(const PGeneratorConfig& conf
 
     const int total_annuli = std::max(1, static_cast<int>(std::floor(alpha * target_r / std::numbers::ln2)));
 
-    const auto radial_samples = BuildRadialSamples(64, alpha, target_r);
+    const VertexRadialDistribution vertex_distribution{alpha, target_r};
 
     //
     // Find the hyperbolic radius whose hyperball has the requested
@@ -618,7 +632,7 @@ double SolveHyperbolicRadiusExponentForExpectedPins(const PGeneratorConfig& conf
                 upper = std::max(lower, upper);
 
                 const double expected =
-                    ExpectedPinsOverRadius(center_r, lower, upper, exponent, config, target_r, radial_samples);
+                    ExpectedPinsOverRadius(center_r, lower, upper, exponent, config, vertex_distribution);
 
                 const double weight = annulus_weight / CENTER_SAMPLES_PER_ANNULUS;
 

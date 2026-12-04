@@ -217,6 +217,46 @@ TEST(HHyperbolic, SupportsPinBudgetMode) {
     ExpectValidHypergraph(hypergraph, config.n);
 }
 
+TEST(HHyperbolic, PinBudgetModeMatchesRequestedPins) {
+    auto config = DefaultConfig();
+
+    config.random_radius = true;
+
+    config.size_dist_lower_bound = 2;
+    config.size_dist_upper_bound = 16;
+
+    constexpr int SEEDS = 3;
+
+    for (const SInt budget: {SInt{4000}, SInt{6000}}) {
+        config.size_dist_pin_budget = budget;
+
+        std::size_t total_pins = 0;
+
+        for (int seed = 1; seed <= SEEDS; ++seed) {
+            config.seed = seed;
+
+            const auto hypergraph = GenerateAndGather(config);
+
+            if (IsRoot()) {
+                ASSERT_EQ(hypergraph.size(), static_cast<std::size_t>(config.m));
+                total_pins += CountPins(hypergraph);
+            }
+        }
+
+        if (!IsRoot()) {
+            continue;
+        }
+
+        //
+        // The calibrated radius distribution should realize the requested pin
+        // budget on average (model error ~1-3%, sampling noise a few percent).
+        //
+        const double mean_pins = static_cast<double>(total_pins) / SEEDS;
+
+        EXPECT_NEAR(mean_pins, static_cast<double>(budget), 0.1 * static_cast<double>(budget)) << "budget " << budget;
+    }
+}
+
 TEST(HHyperbolic, SameSeedProducesSameHypergraph) {
     auto config = DefaultConfig();
 
