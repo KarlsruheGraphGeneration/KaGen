@@ -11,35 +11,42 @@ on:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
-    continue-on-error: true
+    name: build (${{ matrix.mpi }}, ${{ matrix.compiler.name }}, ${{ matrix.build-mode }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
     strategy:
+      fail-fast: false
       matrix:
+        mpi: [openmpi, mpich]
         compiler:
           - { name: Clang, cc: clang, cxx: clang++ }
           - { name: GNU, cc: gcc, cxx: g++ }
         build-mode: [Debug, Release]
-    timeout-minutes: 60
     steps:
-    - name: Install dependencies
-      run: sudo apt-get install -y libopenmpi3 libopenmpi-dev libsparsehash-dev
+    # MPI runtimes resolve the runner's hostname; make sure it maps to the loopback interface.
+    - name: Configure hostname
+      run: echo 127.0.0.1 "$(hostname)" | sudo tee -a /etc/hosts > /dev/null
     - uses: actions/checkout@v4
       with:
         submodules: 'recursive'
-    - name: export-compiler
+    - name: Setup MPI
+      uses: mpi4py/setup-mpi@v1
+      with:
+        mpi: ${{ matrix.mpi }}
+    # Restrict each MPI runtime to TCP/shared memory and allow oversubscription (some tests use more ranks than the
+    # runner has cores), following mpi4py's CI.
+    - name: Tweak MPI
+      run: awk 'NF' .ci/env.${{ matrix.mpi }} >> "$GITHUB_ENV"
+    - name: Install dependencies
       run: |
-        echo CXX=${{ matrix.compiler.cxx }} >> $GITHUB_ENV
-        echo CC=${{ matrix.compiler.cc }} >> $GITHUB_ENV
-    - name: cpu-cores
-      uses: SimenB/github-actions-cpu-cores@v2
-      id: cpu-cores
-    - name: print-cpu-cores
-      run: echo ${{ steps.cpu-cores.outputs.count }}
+        sudo apt-get update
+        sudo apt-get install -y libsparsehash-dev
     - name: cmake
-      run: cmake -B build -DCMAKE_BUILD_TYPE=${{ matrix.build-mode }} -DCMAKE_CXX_COMPILER=${{ matrix.compiler.cxx }} -DCMAKE_C_COMPILER=${{ matrix.compiler.cc }} -DKAGEN_WARNINGS_ARE_ERRORS=ON -DKAGEN_BUILD_TESTS=ON
+      run: >
+        cmake -B build -DCMAKE_BUILD_TYPE=${{ matrix.build-mode }}
+        -DCMAKE_CXX_COMPILER=${{ matrix.compiler.cxx }} -DCMAKE_C_COMPILER=${{ matrix.compiler.cc }}
+        -DKAGEN_WARNINGS_ARE_ERRORS=ON -DKAGEN_BUILD_TESTS=ON
     - name: build
-      run: cmake --build build/ --parallel ${{ steps.cpu-cores.outputs.count }}
-    - name: test 
-      run: |
-        cd ./build
-        ctest --output-on-failure
+      run: cmake --build build --parallel
+    - name: test
+      run: ctest --test-dir build --output-on-failure --timeout 300
