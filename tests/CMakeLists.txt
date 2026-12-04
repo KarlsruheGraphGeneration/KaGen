@@ -92,6 +92,10 @@ kagen_add_test(test_find_pe_in_range
         FILES utils/find_pe_in_range_test.cpp
         CORES 1)
 
+kagen_add_test(test_flat_hash_set
+        FILES utils/flat_hash_set_test.cpp
+        CORES 1)
+
 kagen_add_test(test_redistribute_edges
         FILES postprocessor/redistribute_edges_test.cpp
         CORES 1 2 4)

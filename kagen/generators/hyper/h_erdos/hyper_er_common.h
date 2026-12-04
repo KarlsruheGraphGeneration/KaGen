@@ -5,13 +5,12 @@
 #include "kagen/hypergraph/hypergraph_utils.h"
 #include "kagen/kagen.h"
 #include "kagen/sampling/hash.hpp"
+#include "kagen/tools/flat_hash_set.h"
 #include "kagen/tools/mersenne.h"
 #include "kagen/tools/rng_wrapper.h"
 
 #include <boost/multiprecision/cpp_dec_float.hpp>
 #include <boost/multiprecision/cpp_int.hpp>
-#include <boost/unordered/unordered_flat_map.hpp>
-#include <boost/unordered/unordered_flat_set.hpp>
 
 #include <algorithm>
 #include <cassert>
@@ -19,6 +18,7 @@
 #include <cstdint>
 #include <fstream>
 #include <limits>
+#include <optional>
 #include <vector>
 
 namespace kagen {
@@ -81,8 +81,8 @@ private:
 };
 
 using CountInt         = boost::multiprecision::cpp_int;
-using FloydScratchSet  = boost::unordered_flat_set<SInt>;
-using HyperedgeSeenSet = boost::unordered_flat_set<std::uint64_t>;
+using FloydScratchSet  = FlatHashSet64;
+using HyperedgeSeenSet = FlatHashSet64;
 
 constexpr unsigned long long kCountSeedMultiplier    = 999999ULL;
 constexpr unsigned long long kRankSeedMultiplier     = 104729ULL;
@@ -2482,7 +2482,6 @@ inline HyperedgeSeenSet MakeLocalSeenSet(const bool allow_duplicates, const SInt
     HyperedgeSeenSet local_seen;
 
     if (!allow_duplicates) {
-        local_seen.max_load_factor(0.5f);
         local_seen.reserve(static_cast<std::size_t>(local_edge_count));
     }
 
