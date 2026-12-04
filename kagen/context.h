@@ -17,8 +17,12 @@
 #include <sstream>
 #include <string>
 #include <unordered_map>
+#include <variant>
 
 namespace kagen {
+//! Internal: the result of a generator whose kind is only known at runtime (e.g., the CLI or file input).
+using GeneratedInstance = std::variant<Graph, Hypergraph>;
+
 enum class OutputHeader {
     ALWAYS,
     ROOT,
