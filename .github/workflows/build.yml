@@ -33,8 +33,8 @@ jobs:
       uses: mpi4py/setup-mpi@v1
       with:
         mpi: ${{ matrix.mpi }}
-    # Restrict each MPI runtime to TCP/shared memory and allow oversubscription (some tests use more ranks than the
-    # runner has cores), following mpi4py's CI.
+    # Restrict each MPI runtime to TCP and allow oversubscription (some tests use more ranks than the
+    # runner has cores), using the environment files of mpi4py's CI (.ci/env.*, copied verbatim).
     - name: Tweak MPI
       run: awk 'NF' .ci/env.${{ matrix.mpi }} >> "$GITHUB_ENV"
     - name: Install dependencies
