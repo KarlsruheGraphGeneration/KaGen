@@ -4,6 +4,9 @@
 #include <gtest/gtest.h>
 
 #include "tests/gather.h"
+#include <cmath>
+#include <limits>
+#include <vector>
 
 class PathGeneratorTestFixture : public ::testing::TestWithParam<kagen::SInt> {};
 INSTANTIATE_TEST_SUITE_P(PathGenerationTests, PathGeneratorTestFixture, ::testing::Values(10, 500, 16384, 30001));
@@ -75,7 +78,7 @@ TEST_P(PathGeneratorTestFixture, path_generation_without_permutation) {
     MPI_Comm_rank(MPI_COMM_WORLD, &rank);
 
     PGeneratorConfig config;
-    config.n = GetParam();
+    config.n = GetParam(); // p is not set: keep every edge
 
     PathDirected generator(config, rank, size);
     generator.Generate(GraphRepresentation::EDGE_LIST);
@@ -94,6 +97,7 @@ TEST_P(PathGeneratorTestFixture, path_generation_with_permutation) {
 
     PGeneratorConfig config;
     config.n       = GetParam();
+    config.p       = 1.0;
     config.permute = true;
 
     PathDirected generator(config, rank, size);
@@ -102,4 +106,52 @@ TEST_P(PathGeneratorTestFixture, path_generation_with_permutation) {
     const Graph graph = kagen::testing::GatherGraph(generator.Take());
 
     WalkPath(graph, config.n);
+}
+
+TEST_P(PathGeneratorTestFixture, path_generation_with_edge_probability) {
+    using namespace kagen;
+    PEID size, rank;
+
+    MPI_Comm_size(MPI_COMM_WORLD, &size);
+    MPI_Comm_rank(MPI_COMM_WORLD, &rank);
+
+    PGeneratorConfig config;
+    config.n    = GetParam();
+    config.p    = 0.5;
+    config.seed = 42;
+
+    PathDirected generator(config, rank, size);
+    generator.Generate(GraphRepresentation::EDGE_LIST);
+    generator.Finalize(MPI_COMM_WORLD);
+    const Graph graph = kagen::testing::GatherGraph(generator.Take());
+
+    // Only edges of the full path survive, each at most once.
+    std::vector<bool> seen(config.n);
+    for (const auto& [from, to]: graph.edges) {
+        ASSERT_EQ(to, from + 1);
+        ASSERT_FALSE(seen[from]);
+        seen[from] = true;
+    }
+
+    // About half of the n - 1 edges survive (within 6 standard deviations).
+    const double expected = 0.5 * static_cast<double>(config.n - 1);
+    const double sigma    = std::sqrt(0.25 * static_cast<double>(config.n - 1));
+    EXPECT_NEAR(static_cast<double>(graph.edges.size()), expected, 6.0 * sigma + 1.0);
+}
+
+TEST(PathGeneratorTest, edge_probability_is_validated) {
+    using namespace kagen;
+    PathDirectedFactory factory;
+    PGeneratorConfig    config;
+    config.n = 10;
+
+    for (const LPFloat p: {-0.1, 1.5, std::numeric_limits<LPFloat>::quiet_NaN()}) {
+        config.p = p;
+        EXPECT_THROW(factory.NormalizeParameters(config, 0, 1, false), ConfigurationError);
+    }
+
+    config.p = 0.0;
+    EXPECT_EQ(factory.NormalizeParameters(config, 0, 1, false).p, 1.0);
+    config.p = 0.25;
+    EXPECT_EQ(factory.NormalizeParameters(config, 0, 1, false).p, 0.25);
 }
