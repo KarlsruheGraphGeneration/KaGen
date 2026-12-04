@@ -2428,7 +2428,6 @@ struct MinimumPartitionLocalCount {
     CountInt local_population = 0;
 };
 
-template <typename BigInt>
 class ExactFixedCountHyperedgeGenerator {
 public:
     ExactFixedCountHyperedgeGenerator(

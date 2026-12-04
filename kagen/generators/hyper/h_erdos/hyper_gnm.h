@@ -32,7 +32,6 @@ struct HGNMSizePlan {
     HGNMLocalGenerationRange range;
 };
 
-template <typename BigInt>
 class HyperGNM : public HypergraphGenerator {
 public:
     HyperGNM(const PGeneratorConfig& config, PEID rank, PEID size);
@@ -100,12 +99,5 @@ private:
     std::optional<ErdosHypergraphDebugLogger> debug_logger_;
     SInt                                      next_debug_hyperedge_id_ = 0;
 };
-
-using HyperGNMSmall = HyperGNM<SInt>;
-
-#pragma GCC diagnostic push
-#pragma GCC diagnostic ignored "-Wpedantic"
-using HyperGNMBig = HyperGNM<__int128>;
-#pragma GCC diagnostic pop
 
 } // namespace kagen

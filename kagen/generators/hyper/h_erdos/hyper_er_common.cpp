@@ -425,8 +425,7 @@ std::optional<SInt> TryBinomialSInt(SInt n, SInt k) {
     return static_cast<SInt>(result);
 }
 
-template <typename BigInt>
-ExactFixedCountHyperedgeGenerator<BigInt>::ExactFixedCountHyperedgeGenerator(
+ExactFixedCountHyperedgeGenerator::ExactFixedCountHyperedgeGenerator(
     const PGeneratorConfig& config, const SInt partition_id, const SInt num_partitions, RNGWrapper<>& rng,
     Mersenne& mersenne, Hypergraph& graph, HypergraphMemoryStats& memory_stats, FloydScratchSet& floyd_scratch,
     ErdosHypergraphDebugLogger* debug_logger, SInt* next_debug_hyperedge_id
@@ -452,8 +451,7 @@ ExactFixedCountHyperedgeGenerator<BigInt>::ExactFixedCountHyperedgeGenerator(
 {
 }
 
-template <typename BigInt>
-void ExactFixedCountHyperedgeGenerator<BigInt>::ValidateDuplicateCheckingIsFeasible(const SInt local_m) const {
+void ExactFixedCountHyperedgeGenerator::ValidateDuplicateCheckingIsFeasible(const SInt local_m) const {
     if (!config_.allow_duplicates && local_m > (SInt{1} << 26)) {
         throw ConfigurationError(
             "Duplicate checking for huge hypergraph generation "
@@ -461,16 +459,14 @@ void ExactFixedCountHyperedgeGenerator<BigInt>::ValidateDuplicateCheckingIsFeasi
     }
 }
 
-template <typename BigInt>
-SInt ExactFixedCountHyperedgeGenerator<BigInt>::EdgeSeed(const SInt hyperedge_size) const {
+SInt ExactFixedCountHyperedgeGenerator::EdgeSeed(const SInt hyperedge_size) const {
     return sampling::Spooky::hash(
         static_cast<unsigned long long>(config_.seed)
         + (static_cast<unsigned long long>(partition_id_) * kEdgeRankSeedMultiplier)
         + (static_cast<unsigned long long>(hyperedge_size) * kEdgeSeedMultiplier));
 }
 
-template <typename BigInt>
-SInt ExactFixedCountHyperedgeGenerator<BigInt>::RankSplitSeed(
+SInt ExactFixedCountHyperedgeGenerator::RankSplitSeed(
     const SInt hyperedge_size, const SInt rank_begin, const SInt rank_end, const SInt level) const {
     return sampling::Spooky::hash(
         (static_cast<unsigned long long>(config_.seed) * kGNMCountSeedMultiplier)
@@ -480,8 +476,7 @@ SInt ExactFixedCountHyperedgeGenerator<BigInt>::RankSplitSeed(
         + static_cast<unsigned long long>(level));
 }
 
-template <typename BigInt>
-double ExactFixedCountHyperedgeGenerator<BigInt>::SplitProbability(
+double ExactFixedCountHyperedgeGenerator::SplitProbability(
     const CountInt& child_population, const CountInt& parent_population) const {
     if (child_population <= 0) {
         return 0.0;
@@ -497,9 +492,8 @@ double ExactFixedCountHyperedgeGenerator<BigInt>::SplitProbability(
     return std::clamp(CountIntRatioToDouble(child_population, parent_population), 0.0, 1.0);
 }
 
-template <typename BigInt>
 MinimumPartitionLocalCount
-ExactFixedCountHyperedgeGenerator<BigInt>::ComputeLocalCount(const SInt hyperedge_size, const SInt global_m) {
+ExactFixedCountHyperedgeGenerator::ComputeLocalCount(const SInt hyperedge_size, const SInt global_m) {
     const CountInt total_population = BinomialExact(config_.n, hyperedge_size);
 
     if (CountInt(global_m) > total_population) {
@@ -529,8 +523,7 @@ ExactFixedCountHyperedgeGenerator<BigInt>::ComputeLocalCount(const SInt hyperedg
         hyperedge_size, 0, num_partitions_, partition_id_, 0, num_minima, total_population, global_m, 0);
 }
 
-template <typename BigInt>
-MinimumPartitionLocalCount ExactFixedCountHyperedgeGenerator<BigInt>::ComputeLocalCountRecursive(
+MinimumPartitionLocalCount ExactFixedCountHyperedgeGenerator::ComputeLocalCountRecursive(
     const SInt hyperedge_size, const SInt rank_begin, const SInt rank_end, const SInt target_rank, const SInt min_begin,
     const SInt min_end, const CountInt& population, const SInt draws, const SInt level) {
     if (rank_end - rank_begin == 1) {
@@ -588,8 +581,7 @@ MinimumPartitionLocalCount ExactFixedCountHyperedgeGenerator<BigInt>::ComputeLoc
         hyperedge_size, rank_mid, rank_end, target_rank, min_mid, min_end, right_population, right_draws, level + 1);
 }
 
-template <typename BigInt>
-void ExactFixedCountHyperedgeGenerator<BigInt>::ValidateExactSparseDensity(
+void ExactFixedCountHyperedgeGenerator::ValidateExactSparseDensity(
     const SInt local_m, const CountInt& local_population) const {
     if (CountInt(local_m) > local_population) {
         throw ConfigurationError(
@@ -625,9 +617,8 @@ HyperERPartitionRange AssignPartitionsToPE(const SInt num_partitions, const PEID
     };
 }
 
-template <typename BigInt>
 FixedCountLocalRange
-ExactFixedCountHyperedgeGenerator<BigInt>::PrepareLocalRange(const SInt hyperedge_size, const SInt global_m) {
+ExactFixedCountHyperedgeGenerator::PrepareLocalRange(const SInt hyperedge_size, const SInt global_m) {
     if (hyperedge_size == 0 || hyperedge_size > config_.n || global_m == 0) {
         return {};
     }
@@ -649,8 +640,7 @@ ExactFixedCountHyperedgeGenerator<BigInt>::PrepareLocalRange(const SInt hyperedg
     };
 }
 
-template <typename BigInt>
-void ExactFixedCountHyperedgeGenerator<BigInt>::SampleHyperedgeInto(
+void ExactFixedCountHyperedgeGenerator::SampleHyperedgeInto(
     const SInt minimum_vertex, const SInt hyperedge_size, std::vector<SInt>& pins) {
     pins.clear();
     pins.push_back(minimum_vertex);
@@ -659,9 +649,7 @@ void ExactFixedCountHyperedgeGenerator<BigInt>::SampleHyperedgeInto(
         minimum_vertex + 1, config_.n - minimum_vertex - 1, hyperedge_size - 1, mersenne_, pins, floyd_scratch_, 1);
 }
 
-template <typename BigInt>
-bool ExactFixedCountHyperedgeGenerator<BigInt>::TryPushHyperedge(
-    const std::vector<SInt>& pins, HyperedgeSeenSet& local_seen) {
+bool ExactFixedCountHyperedgeGenerator::TryPushHyperedge(const std::vector<SInt>& pins, HyperedgeSeenSet& local_seen) {
     bool accepted = true;
 
     if (!config_.allow_duplicates) {
@@ -707,8 +695,7 @@ bool ExactFixedCountHyperedgeGenerator<BigInt>::TryPushHyperedge(
     return true;
 }
 
-template <typename BigInt>
-void ExactFixedCountHyperedgeGenerator<BigInt>::GenerateSampledHyperedges(
+void ExactFixedCountHyperedgeGenerator::GenerateSampledHyperedges(
     const SInt hyperedge_size, const SInt local_min_begin, const SInt local_min_end, const SInt local_m,
     SInt& edge_seed, LogBinomCache& log_binom_cache) {
     ValidateDuplicateCheckingIsFeasible(local_m);
@@ -811,8 +798,7 @@ void ExactFixedCountHyperedgeGenerator<BigInt>::GenerateSampledHyperedges(
 #endif
 }
 
-template <typename BigInt>
-void ExactFixedCountHyperedgeGenerator<BigInt>::Generate(const SInt hyperedge_size, const FixedCountLocalRange& range) {
+void ExactFixedCountHyperedgeGenerator::Generate(const SInt hyperedge_size, const FixedCountLocalRange& range) {
     if (hyperedge_size == 0 || hyperedge_size > config_.n || range.local_m == 0) {
         return;
     }
@@ -997,9 +983,6 @@ void SortedUniformOrderStatistics::FillDescending(
 
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wpedantic"
-
-template class ExactFixedCountHyperedgeGenerator<SInt>;
-template class ExactFixedCountHyperedgeGenerator<__int128>;
 
 #pragma GCC diagnostic pop
 

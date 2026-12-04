@@ -50,14 +50,10 @@ HyperGNPFactory::NormalizeParameters(PGeneratorConfig config, PEID rank, PEID si
 
 std::unique_ptr<Generator>
 HyperGNPFactory::Create(const PGeneratorConfig& config, const PEID rank, const PEID size) const {
-    if (config.n <= (1ull << 31)) {
-        return std::make_unique<HyperGNPSmall>(config, rank, size);
-    }
-    return std::make_unique<HyperGNPBig>(config, rank, size);
+    return std::make_unique<HyperGNP>(config, rank, size);
 }
 
-template <typename BigInt>
-HyperGNP<BigInt>::HyperGNP(const PGeneratorConfig& config, const PEID rank, const PEID size)
+HyperGNP::HyperGNP(const PGeneratorConfig& config, const PEID rank, const PEID size)
     : config_(config),
       rank_(rank),
       size_(size),
@@ -76,8 +72,7 @@ HyperGNP<BigInt>::HyperGNP(const PGeneratorConfig& config, const PEID rank, cons
     }
 }
 
-template <typename BigInt>
-void HyperGNP<BigInt>::GenerateCSR() {
+void HyperGNP::GenerateCSR() {
     if (!config_.cigam_sizes.empty()) {
         // HyperGNPFactory::NormalizeParameters validated the sizes (strictly increasing, within [2, n]).
         const auto& sizes             = config_.cigam_sizes;
@@ -147,8 +142,7 @@ void HyperGNP<BigInt>::GenerateCSR() {
     SetLocalVertexRange();
 }
 
-template <typename BigInt>
-void HyperGNP<BigInt>::ReserveCSRForPlan(const std::vector<HGNPSizePlan>& plan) {
+void HyperGNP::ReserveCSRForPlan(const std::vector<HGNPSizePlan>& plan) {
     std::size_t expected_edges = 0;
     std::size_t expected_pins  = 0;
 
@@ -175,15 +169,13 @@ void HyperGNP<BigInt>::ReserveCSRForPlan(const std::vector<HGNPSizePlan>& plan) 
     hypergraph_.hyperedge_pins.reserve(expected_pins);
 }
 
-template <typename BigInt>
-void HyperGNP<BigInt>::GenerateHyperedgesFromPlan(const std::vector<HGNPSizePlan>& plan) {
+void HyperGNP::GenerateHyperedgesFromPlan(const std::vector<HGNPSizePlan>& plan) {
     for (const HGNPSizePlan& entry: plan) {
         GenerateHyperedgesFromSizePlan(entry);
     }
 }
 
-template <typename BigInt>
-void HyperGNP<BigInt>::GenerateHyperedgesFromSizePlan(const HGNPSizePlan& entry) {
+void HyperGNP::GenerateHyperedgesFromSizePlan(const HGNPSizePlan& entry) {
     if (entry.range.local_m == 0) {
         return;
     }
@@ -193,7 +185,7 @@ void HyperGNP<BigInt>::GenerateHyperedgesFromSizePlan(const HGNPSizePlan& entry)
         return;
     }
 
-    ExactFixedCountHyperedgeGenerator<BigInt> fixed_count_generator(
+    ExactFixedCountHyperedgeGenerator fixed_count_generator(
         config_, entry.partition_id, config_.k, rng_, mersenne_, hypergraph_, memory_stats_, floyd_scratch_,
         debug_logger_ ? &*debug_logger_ : nullptr, &next_debug_hyperedge_id_
 #ifdef KAGEN_ENABLE_HYPER_INSTRUMENTATION
@@ -210,8 +202,7 @@ void HyperGNP<BigInt>::GenerateHyperedgesFromSizePlan(const HGNPSizePlan& entry)
                               });
 }
 
-template <typename BigInt>
-void HyperGNP<BigInt>::GenerateApproxHyperedgesFromPlan(const HGNPSizePlan& entry) {
+void HyperGNP::GenerateApproxHyperedgesFromPlan(const HGNPSizePlan& entry) {
     const std::size_t cache_size = ComputeLogBinomCacheSize(entry.range.local_m, entry.range.begin, entry.range.end);
 
     [[maybe_unused]] const double cache_start = MPI_Wtime(); // only read with instrumentation
@@ -280,8 +271,7 @@ void HyperGNP<BigInt>::GenerateApproxHyperedgesFromPlan(const HGNPSizePlan& entr
 #endif
 }
 
-template <typename BigInt>
-void HyperGNP<BigInt>::FinalizeCSR([[maybe_unused]] MPI_Comm comm) {
+void HyperGNP::FinalizeCSR([[maybe_unused]] MPI_Comm comm) {
 #ifdef KAGEN_ENABLE_HYPER_INSTRUMENTATION
     std::cerr << "rank=" << rank_ << " pid=" << getpid() << " cpu=" << sched_getcpu() << '\n';
     struct TimingRow {
@@ -550,8 +540,7 @@ void HyperGNP<BigInt>::FinalizeCSR([[maybe_unused]] MPI_Comm comm) {
 }
 
 // #### Size /Probability Setup ####
-template <typename BigInt>
-SInt HyperGNP<BigInt>::SampleExactEdgeCountNative(const SInt population, const double probability, const SInt seed) {
+SInt HyperGNP::SampleExactEdgeCountNative(const SInt population, const double probability, const SInt seed) {
     if (population == 0 || probability <= 0.0) {
         return 0;
     }
@@ -563,9 +552,7 @@ SInt HyperGNP<BigInt>::SampleExactEdgeCountNative(const SInt population, const d
     return rng_.GenerateBinomial(seed, population, probability);
 }
 
-template <typename BigInt>
-SInt HyperGNP<BigInt>::SampleExactEdgeCountHuge(
-    const CountInt& exact_population, const double probability, const SInt seed) {
+SInt HyperGNP::SampleExactEdgeCountHuge(const CountInt& exact_population, const double probability, const SInt seed) {
     if (exact_population <= 0 || probability <= 0.0) {
         return 0;
     }
@@ -671,8 +658,7 @@ SInt HyperGNP<BigInt>::SampleExactEdgeCountHuge(
         "exceeded its attempt limit");
 }
 
-template <typename BigInt>
-void HyperGNP<BigInt>::PrepareSampledExactPlan(HGNPSizePlan& entry, const double probability) {
+void HyperGNP::PrepareSampledExactPlan(HGNPSizePlan& entry, const double probability) {
     const SInt k = entry.hyperedge_size;
 
     const auto [min_begin, min_end] = LocalMinOwnerRange(k, entry.partition_id);
@@ -714,8 +700,7 @@ void HyperGNP<BigInt>::PrepareSampledExactPlan(HGNPSizePlan& entry, const double
 #endif
 }
 
-template <typename BigInt>
-void HyperGNP<BigInt>::PrepareUnderflowExactPlan(HGNPSizePlan& entry, const double expected_count) {
+void HyperGNP::PrepareUnderflowExactPlan(HGNPSizePlan& entry, const double expected_count) {
     const SInt k = entry.hyperedge_size;
 
     const auto [min_begin, min_end] = LocalMinOwnerRange(k, entry.partition_id);
@@ -784,8 +769,7 @@ void HyperGNP<BigInt>::PrepareUnderflowExactPlan(HGNPSizePlan& entry, const doub
 #endif
 }
 
-template <typename BigInt>
-SInt HyperGNP<BigInt>::SampleExactEdgeCount(const CountInt& population, const double probability, const SInt seed) {
+SInt HyperGNP::SampleExactEdgeCount(const CountInt& population, const double probability, const SInt seed) {
     if (population <= std::numeric_limits<SInt>::max()) {
         return SampleExactEdgeCountNative(population.convert_to<SInt>(), probability, seed);
     }
@@ -793,8 +777,7 @@ SInt HyperGNP<BigInt>::SampleExactEdgeCount(const CountInt& population, const do
     return SampleExactEdgeCountHuge(population, probability, seed);
 }
 
-template <typename BigInt>
-long double HyperGNP<BigInt>::LogBinomialPoissonRatioRelativeToMode(
+long double HyperGNP::LogBinomialPoissonRatioRelativeToMode(
     const SInt value, const SInt mode, const long double population, const long double probability) const {
     if (!(population > 0.0L) || !(probability > 0.0L) || !(probability < 1.0L)) {
         throw ConfigurationError("Invalid parameters for HGNP binomial count correction");
@@ -831,8 +814,7 @@ long double HyperGNP<BigInt>::LogBinomialPoissonRatioRelativeToMode(
     return log_ratio;
 }
 
-template <typename BigInt>
-std::vector<HGNPSizePlan> HyperGNP<BigInt>::BuildGenerationPlan(const SInt lower_bound, const SInt upper_bound) {
+std::vector<HGNPSizePlan> HyperGNP::BuildGenerationPlan(const SInt lower_bound, const SInt upper_bound) {
     std::vector<HGNPSizePlan> plan;
 
     if (!config_.cigam_sizes.empty()) {
@@ -904,8 +886,7 @@ std::vector<HGNPSizePlan> HyperGNP<BigInt>::BuildGenerationPlan(const SInt lower
 
     return plan;
 }
-template <typename BigInt>
-HGNPLocalGenerationRange HyperGNP<BigInt>::PrepareUnderflowApproxLocalRange(
+HGNPLocalGenerationRange HyperGNP::PrepareUnderflowApproxLocalRange(
     const SInt hyperedge_size, const double expected_count, const SInt partition_id) {
     const auto [begin, end] = LocalMinOwnerRange(hyperedge_size, partition_id);
 
@@ -970,8 +951,7 @@ HGNPLocalGenerationRange HyperGNP<BigInt>::PrepareUnderflowApproxLocalRange(
     return range;
 }
 
-template <typename BigInt>
-bool HyperGNP<BigInt>::AppendSizePlanIfNeeded(
+bool HyperGNP::AppendSizePlanIfNeeded(
     const SInt hyperedge_size, const SInt lower_bound, std::vector<HGNPSizePlan>& plan) {
     const SizeGenerationParameters params = GetSizeGenerationParameters(hyperedge_size, lower_bound);
 
@@ -1068,8 +1048,7 @@ bool HyperGNP<BigInt>::AppendSizePlanIfNeeded(
     return true;
 }
 
-template <typename BigInt>
-HGNPSizePlan HyperGNP<BigInt>::PrepareSizePlan(const SInt hyperedge_size, const double probability, SInt partition_id) {
+HGNPSizePlan HyperGNP::PrepareSizePlan(const SInt hyperedge_size, const double probability, SInt partition_id) {
     HGNPSizePlan entry;
     entry.hyperedge_size = hyperedge_size;
     entry.partition_id   = partition_id;
@@ -1083,17 +1062,15 @@ HGNPSizePlan HyperGNP<BigInt>::PrepareSizePlan(const SInt hyperedge_size, const 
     return entry;
 }
 
-template <typename BigInt>
-SInt HyperGNP<BigInt>::LocalCountSeed(const SInt hyperedge_size, const SInt partition_id) const {
+SInt HyperGNP::LocalCountSeed(const SInt hyperedge_size, const SInt partition_id) const {
     return sampling::Spooky::hash(
         static_cast<unsigned long long>(config_.seed)
         + (static_cast<unsigned long long>(hyperedge_size) * kCountSeedMultiplier)
         + (static_cast<unsigned long long>(partition_id) * kRankSeedMultiplier));
 }
 
-template <typename BigInt>
 HGNPLocalGenerationRange
-HyperGNP<BigInt>::PrepareApproxLocalRange(const SInt hyperedge_size, const double probability, SInt partition_id) {
+HyperGNP::PrepareApproxLocalRange(const SInt hyperedge_size, const double probability, SInt partition_id) {
     const auto [begin, end] = LocalMinOwnerRange(hyperedge_size, partition_id);
 
     HGNPLocalGenerationRange range;
@@ -1127,14 +1104,12 @@ HyperGNP<BigInt>::PrepareApproxLocalRange(const SInt hyperedge_size, const doubl
     return range;
 }
 
-template <typename BigInt>
-void HyperGNP<BigInt>::LoadSizeDistributionInputs() {
+void HyperGNP::LoadSizeDistributionInputs() {
     LoadSizeProbabilitiesFromFile();
     LoadExpectedSizeCountsFromFile();
 }
 
-template <typename BigInt>
-void HyperGNP<BigInt>::LoadSizeProbabilitiesFromFile() {
+void HyperGNP::LoadSizeProbabilitiesFromFile() {
     if (config_.size_probabilities_file.empty()) {
         return;
     }
@@ -1144,8 +1119,7 @@ void HyperGNP<BigInt>::LoadSizeProbabilitiesFromFile() {
     config_.size_probabilities.insert(config_.size_probabilities.end(), values.begin(), values.end());
 }
 
-template <typename BigInt>
-void HyperGNP<BigInt>::LoadExpectedSizeCountsFromFile() {
+void HyperGNP::LoadExpectedSizeCountsFromFile() {
     if (config_.size_expected_counts_file.empty()) {
         return;
     }
@@ -1156,8 +1130,7 @@ void HyperGNP<BigInt>::LoadExpectedSizeCountsFromFile() {
     config_.size_expected_counts.insert(config_.size_expected_counts.end(), values.begin(), values.end());
 }
 
-template <typename BigInt>
-void HyperGNP<BigInt>::SelectProbabilityMode() {
+void HyperGNP::SelectProbabilityMode() {
     const bool explicit_probs       = !config_.size_probabilities.empty();
     const bool explicit_expected    = !config_.size_expected_counts.empty();
     const bool edge_budget_mode     = config_.edge_budget > 0.0;
@@ -1182,9 +1155,7 @@ void HyperGNP<BigInt>::SelectProbabilityMode() {
     probs_type_ = ProbabilityMode::GlobalProbability;
 }
 
-template <typename BigInt>
-SizeGenerationParameters
-HyperGNP<BigInt>::GetSizeGenerationParameters(const SInt hyperedge_size, const SInt lower_bound) {
+SizeGenerationParameters HyperGNP::GetSizeGenerationParameters(const SInt hyperedge_size, const SInt lower_bound) {
     SizeGenerationParameters params;
     const auto index = config_.cigam_sizes.empty()
                            ? hyperedge_size - lower_bound
@@ -1227,9 +1198,8 @@ HyperGNP<BigInt>::GetSizeGenerationParameters(const SInt hyperedge_size, const S
 // Convert an expected number of hyperedges of this size into the
 // equivalent independent edge probability p = expected / C(n, k).
 // Returns nullopt if p underflows to zero.
-template <typename BigInt>
 std::optional<double>
-HyperGNP<BigInt>::ResolveProbabilityForSize(SInt hyperedge_size, const SizeGenerationParameters& params) const {
+HyperGNP::ResolveProbabilityForSize(SInt hyperedge_size, const SizeGenerationParameters& params) const {
     if (params.expected_count > 0.0) {
         const long double log_p =
             std::log(static_cast<long double>(params.expected_count)) - LogBinomialApprox(config_.n, hyperedge_size);
@@ -1244,8 +1214,7 @@ HyperGNP<BigInt>::ResolveProbabilityForSize(SInt hyperedge_size, const SizeGener
     return params.probability;
 }
 
-template <typename BigInt>
-void HyperGNP<BigInt>::GenerateBudgetSizeCounts(const SInt lower_bound, const SInt upper_bound) {
+void HyperGNP::GenerateBudgetSizeCounts(const SInt lower_bound, const SInt upper_bound) {
     budget_size_counts_.clear();
 
     if (config_.edge_budget <= 0.0 || config_.size_dist_pin_budget <= 0) {
@@ -1267,8 +1236,7 @@ void HyperGNP<BigInt>::GenerateBudgetSizeCounts(const SInt lower_bound, const SI
     budget_size_counts_ = sampler.Sample();
 }
 
-template <typename BigInt>
-SInt HyperGNP<BigInt>::EffectiveUpperBound(SInt hard_upper_bound, SInt lower_bound) {
+SInt HyperGNP::EffectiveUpperBound(SInt hard_upper_bound, SInt lower_bound) {
     if (!config_.cigam_sizes.empty()) return config_.cigam_sizes.back();
     switch (probs_type_) {
         case ProbabilityMode::ExplicitProbabilities:
@@ -1280,14 +1248,12 @@ SInt HyperGNP<BigInt>::EffectiveUpperBound(SInt hard_upper_bound, SInt lower_bou
     }
 }
 
-template <typename BigInt>
-bool HyperGNP<BigInt>::UsesExpectedCount() const {
+bool HyperGNP::UsesExpectedCount() const {
     return probs_type_ == ProbabilityMode::ExplicitExpectedCounts || probs_type_ == ProbabilityMode::EdgeBudget
            || probs_type_ == ProbabilityMode::EdgeAndPinBudget;
 }
 
-template <typename BigInt>
-bool HyperGNP<BigInt>::ExpectedCountSkipsRemainingSizes(const SizeGenerationParameters& params) const {
+bool HyperGNP::ExpectedCountSkipsRemainingSizes(const SizeGenerationParameters& params) const {
     switch (probs_type_) {
         case ProbabilityMode::EdgeBudget:
             // Geometric decay produces monotonically decreasing counts, so once
@@ -1304,32 +1270,27 @@ bool HyperGNP<BigInt>::ExpectedCountSkipsRemainingSizes(const SizeGenerationPara
     }
 }
 
-template <typename BigInt>
-bool HyperGNP<BigInt>::ExpectedCountSkipsCurrentSize(const SizeGenerationParameters& params) const {
+bool HyperGNP::ExpectedCountSkipsCurrentSize(const SizeGenerationParameters& params) const {
     return UsesExpectedCount() && (params.expected_count == 0.0 || ExpectedCountIsNegligible(params.expected_count));
 }
 
-template <typename BigInt>
-void HyperGNP<BigInt>::ValidateProbability(const double probability) const {
+void HyperGNP::ValidateProbability(const double probability) const {
     if (probability < 0.0 || probability > 1.0) {
         throw ConfigurationError("HGNP probability must be in [0, 1]");
     }
 }
 
-template <typename BigInt>
-bool HyperGNP<BigInt>::ShouldSkipSizeGeneration(const SInt hyperedge_size, const double probability) const {
+bool HyperGNP::ShouldSkipSizeGeneration(const SInt hyperedge_size, const double probability) const {
     return hyperedge_size == 0 || hyperedge_size > config_.n || probability <= 0.0;
 }
 
 // #### Partition helpers ####
-template <typename BigInt>
-void HyperGNP<BigInt>::SetLocalVertexRange() {
+void HyperGNP::SetLocalVertexRange() {
     const auto [start, end] = BalancedVertexRange(config_.n, rank_, size_);
     SetVertexRange(start, end);
 }
 
-template <typename BigInt>
-std::pair<SInt, SInt> HyperGNP<BigInt>::LocalMinOwnerRange(const SInt hyperedge_size, const SInt partition_id) const {
+std::pair<SInt, SInt> HyperGNP::LocalMinOwnerRange(const SInt hyperedge_size, const SInt partition_id) const {
 #ifdef KAGEN_ENABLE_HYPER_INSTRUMENTATION
     const double start = MPI_Wtime();
 #endif
@@ -1344,8 +1305,7 @@ std::pair<SInt, SInt> HyperGNP<BigInt>::LocalMinOwnerRange(const SInt hyperedge_
 
 // #### Approx generation ####
 
-template <typename BigInt>
-void HyperGNP<BigInt>::GenerateLocalHyperedges(
+void HyperGNP::GenerateLocalHyperedges(
     const HGNPSizePlan& entry, SInt& edge_seed, LogBinomCache& cache, std::vector<SInt>& pins, HyperedgeSeenSet& seen) {
     const SInt local_m = entry.range.local_m;
 
@@ -1442,8 +1402,7 @@ void HyperGNP<BigInt>::GenerateLocalHyperedges(
     }
 }
 
-template <typename BigInt>
-void HyperGNP<BigInt>::SampleLocalHyperedgeInto(
+void HyperGNP::SampleLocalHyperedgeInto(
     const SInt hyperedge_size, const SInt local_min_begin, const SInt local_min_end, SInt& edge_seed,
     LogBinomCache& log_binom_cache, std::vector<SInt>& pins, std::uint64_t& minimum_search_steps,
     std::uint64_t& minimum_cache_gets) {
@@ -1477,8 +1436,7 @@ void HyperGNP<BigInt>::SampleLocalHyperedgeInto(
             minimum_vertex + 1, config_.n - minimum_vertex - 1, hyperedge_size - 1, mersenne_, pins, floyd_scratch_, 1);
     }
 }
-template <typename BigInt>
-SInt HyperGNP<BigInt>::LocalEdgeSeed(const SInt hyperedge_size, const SInt partition_id) const {
+SInt HyperGNP::LocalEdgeSeed(const SInt hyperedge_size, const SInt partition_id) const {
     return sampling::Spooky::hash(
         static_cast<unsigned long long>(config_.seed)
         + (static_cast<unsigned long long>(partition_id) * kEdgeRankSeedMultiplier)
@@ -1488,7 +1446,5 @@ SInt HyperGNP<BigInt>::LocalEdgeSeed(const SInt hyperedge_size, const SInt parti
 // #### Logging/graph mutation ####
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wpedantic"
-template class HyperGNP<__int128>;
-template class HyperGNP<SInt>;
 #pragma GCC diagnostic pop
 } // namespace kagen

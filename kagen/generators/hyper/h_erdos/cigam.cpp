@@ -24,10 +24,7 @@ HyperCIGAMFactory::NormalizeParameters(PGeneratorConfig config, PEID rank, PEID 
 namespace {
 std::unique_ptr<Generator>
 CreateCIGAM(const PGeneratorConfig& config, const PEID rank, const PEID size, const std::optional<MPI_Comm> comm) {
-    if (config.n <= (1ull << 31)) {
-        return std::make_unique<HyperCIGAMSmall>(config, rank, size, comm);
-    }
-    return std::make_unique<HyperCIGAMBig>(config, rank, size, comm);
+    return std::make_unique<HyperCIGAM>(config, rank, size, comm);
 }
 } // namespace
 
@@ -62,8 +59,7 @@ std::uint64_t CIGAMPermutationSeed(const std::uint64_t global_seed) {
 
 } // namespace
 
-template <typename BigInt>
-HyperCIGAM<BigInt>::HyperCIGAM(
+HyperCIGAM::HyperCIGAM(
     const PGeneratorConfig& config, const PEID rank, const PEID size, const std::optional<MPI_Comm> comm)
     : config_(config),
       rank_(rank),
@@ -139,8 +135,7 @@ void ValidateCIGAMConfig(const PGeneratorConfig& config) {
     }
 }
 
-template <typename BigInt>
-void HyperCIGAM<BigInt>::InitGenerationState() {
+void HyperCIGAM::InitGenerationState() {
 #ifdef KAGEN_ENABLE_HYPER_INSTRUMENTATION
     const auto initialization_start = std::chrono::steady_clock::now();
     auto       phase_start          = std::chrono::steady_clock::now();
@@ -175,8 +170,7 @@ void HyperCIGAM<BigInt>::InitGenerationState() {
 }
 
 // #### Entrypoints ####
-template <typename BigInt>
-void HyperCIGAM<BigInt>::GenerateCSR() {
+void HyperCIGAM::GenerateCSR() {
     ValidateCIGAMConfig(config_);
 
     cigam_sizes_ = HyperedgeSizes();
@@ -229,8 +223,7 @@ void HyperCIGAM<BigInt>::GenerateCSR() {
 #endif
 }
 
-template <typename BigInt>
-void HyperCIGAM<BigInt>::FinalizeCSR([[maybe_unused]] MPI_Comm comm) {
+void HyperCIGAM::FinalizeCSR([[maybe_unused]] MPI_Comm comm) {
 #ifdef KAGEN_ENABLE_HYPER_INSTRUMENTATION
     const auto& rank_stats = rank_order_statistics_.stats();
 
@@ -286,7 +279,7 @@ void HyperCIGAM<BigInt>::FinalizeCSR([[maybe_unused]] MPI_Comm comm) {
     }
 
     for (SInt& pin: hypergraph_.hyperedge_pins) {
-        if (pin < 0 || pin >= config_.n) {
+        if (pin >= config_.n) {
             throw ConfigurationError("CIGAM generated a rank-position pin outside [0, n)");
         }
 
@@ -315,13 +308,11 @@ void HyperCIGAM<BigInt>::FinalizeCSR([[maybe_unused]] MPI_Comm comm) {
 }
 
 // #### Setup ####
-template <typename BigInt>
-std::pair<SInt, SInt> HyperCIGAM<BigInt>::ComputeLocalVertexRange() {
+std::pair<SInt, SInt> HyperCIGAM::ComputeLocalVertexRange() {
     return BalancedVertexRange(config_.n, rank_, size_);
 }
 
-template <typename BigInt>
-void HyperCIGAM<BigInt>::InitEdgeBudgetScaling() {
+void HyperCIGAM::InitEdgeBudgetScaling() {
     if (config_.edge_budget > 0.0) {
         for (const SInt k: cigam_sizes_) {
             const long double log_Z_k = log_mass_by_size_.at(k);
@@ -340,8 +331,7 @@ void HyperCIGAM<BigInt>::InitEdgeBudgetScaling() {
     }
 }
 
-template <typename BigInt>
-void HyperCIGAM<BigInt>::InitProbabilityConstants() {
+void HyperCIGAM::InitProbabilityConstants() {
     const SInt num_layers = NumLayers();
 
     log_c_.resize(static_cast<std::size_t>(num_layers));
@@ -371,33 +361,27 @@ void HyperCIGAM<BigInt>::InitProbabilityConstants() {
     }
 }
 
-template <typename BigInt>
-SInt HyperCIGAM<BigInt>::NumRankBlocks() const {
+SInt HyperCIGAM::NumRankBlocks() const {
     return (config_.n + rank_block_size_ - 1) / rank_block_size_;
 }
 
-template <typename BigInt>
-SInt HyperCIGAM<BigInt>::RankBlockBegin(const SInt block) const {
+SInt HyperCIGAM::RankBlockBegin(const SInt block) const {
     return block * rank_block_size_;
 }
 
-template <typename BigInt>
-SInt HyperCIGAM<BigInt>::RankBlockEnd(const SInt block) const {
+SInt HyperCIGAM::RankBlockEnd(const SInt block) const {
     return std::min(config_.n, RankBlockBegin(block) + rank_block_size_);
 }
 
-template <typename BigInt>
-PEID HyperCIGAM<BigInt>::RankBlockOwner(const SInt block) const {
+PEID HyperCIGAM::RankBlockOwner(const SInt block) const {
     return static_cast<PEID>(block % size_);
 }
 
-template <typename BigInt>
-bool HyperCIGAM<BigInt>::OwnsDominant(const SInt dominant) const {
+bool HyperCIGAM::OwnsDominant(const SInt dominant) const {
     return RankBlockOwner(dominant / rank_block_size_) == rank_;
 }
 
-template <typename BigInt>
-std::size_t HyperCIGAM<BigInt>::DominantLocalIndex(const SInt dominant) const {
+std::size_t HyperCIGAM::DominantLocalIndex(const SInt dominant) const {
     const SInt block       = dominant / rank_block_size_;
     const SInt local_block = block / size_;
     const SInt offset      = dominant - RankBlockBegin(block);
@@ -405,8 +389,7 @@ std::size_t HyperCIGAM<BigInt>::DominantLocalIndex(const SInt dominant) const {
     return static_cast<std::size_t>((local_block * rank_block_size_) + offset);
 }
 
-template <typename BigInt>
-void HyperCIGAM<BigInt>::InitSizeWeights() {
+void HyperCIGAM::InitSizeWeights() {
     log_size_weight_.clear();
 
     if (config_.size_decay <= 0.0 || config_.size_decay >= 1.0) {
@@ -435,8 +418,7 @@ void HyperCIGAM<BigInt>::InitSizeWeights() {
     }
 }
 
-template <typename BigInt>
-void HyperCIGAM<BigInt>::InitMassCache() {
+void HyperCIGAM::InitMassCache() {
     log_mass_by_size_.clear();
     if (size_ > 1 && !comm_) {
         throw ConfigurationError("CIGAM edge budgets require in-memory generation on an MPI communicator");
@@ -485,13 +467,11 @@ void HyperCIGAM<BigInt>::InitMassCache() {
     }
 }
 
-template <typename BigInt>
-long double HyperCIGAM<BigInt>::LogSizeWeight(const SInt k) const {
+long double HyperCIGAM::LogSizeWeight(const SInt k) const {
     return log_size_weight_.at(k);
 }
 
-template <typename BigInt>
-std::vector<SInt> HyperCIGAM<BigInt>::HyperedgeSizes() const {
+std::vector<SInt> HyperCIGAM::HyperedgeSizes() const {
     if (!config_.cigam_sizes.empty()) {
         auto sizes = config_.cigam_sizes;
         std::sort(sizes.begin(), sizes.end());
@@ -505,8 +485,7 @@ std::vector<SInt> HyperCIGAM<BigInt>::HyperedgeSizes() const {
     }
     return sizes;
 }
-template <typename BigInt>
-std::vector<double> HyperCIGAM<BigInt>::BuildDominantMassPrefix(const SInt k, const SInt layer) const {
+std::vector<double> HyperCIGAM::BuildDominantMassPrefix(const SInt k, const SInt layer) const {
     std::vector<double> prefix(config_.n + 1, 0.0);
 
     const SInt j_max = layer_end_[layer] - 1;
@@ -562,8 +541,7 @@ std::vector<double> HyperCIGAM<BigInt>::BuildDominantMassPrefix(const SInt k, co
     return prefix;
 }
 
-template <typename BigInt>
-SInt HyperCIGAM<BigInt>::FindDominantBoundaryInPrefix(
+SInt HyperCIGAM::FindDominantBoundaryInPrefix(
     const std::vector<double>& prefix, const PEID rank, const PEID size) const {
     if (rank == 0) {
         return 0;
@@ -586,8 +564,7 @@ SInt HyperCIGAM<BigInt>::FindDominantBoundaryInPrefix(
 }
 
 // #### Exact generation ####
-template <typename BigInt>
-void HyperCIGAM<BigInt>::GenerateExactCSR() {
+void HyperCIGAM::GenerateExactCSR() {
     for (const SInt k: cigam_sizes_) {
         LogBinomCache binom_cache(k - 1);
         const SInt    dominant_end = config_.n - k + 1;
@@ -607,9 +584,7 @@ void HyperCIGAM<BigInt>::GenerateExactCSR() {
 #endif
     }
 }
-template <typename BigInt>
-void HyperCIGAM<BigInt>::GenerateBoundedBlock(
-    const SInt k, const SInt i, const SInt layer, LogBinomCache& binom_cache) {
+void HyperCIGAM::GenerateBoundedBlock(const SInt k, const SInt i, const SInt layer, LogBinomCache& binom_cache) {
     const auto [j_min, j_max] = LayerEndpointRange(i, layer);
 
     if (j_min > j_max || j_max - i < k - 1) {
@@ -706,8 +681,7 @@ void HyperCIGAM<BigInt>::GenerateBoundedBlock(
     }
 }
 
-template <typename BigInt>
-void HyperCIGAM<BigInt>::ValidateExactBlockDensity(const SInt local_m, const long double log_block_size) {
+void HyperCIGAM::ValidateExactBlockDensity(const SInt local_m, const long double log_block_size) {
     if (!config_.allow_duplicates) {
         const long double density = static_cast<long double>(local_m) / expl(log_block_size);
 
@@ -718,8 +692,7 @@ void HyperCIGAM<BigInt>::ValidateExactBlockDensity(const SInt local_m, const lon
 }
 
 // #### Approx generation ####
-template <typename BigInt>
-void HyperCIGAM<BigInt>::GenerateApproxCSR() {
+void HyperCIGAM::GenerateApproxCSR() {
     for (const SInt k: cigam_sizes_) {
         LogBinomCache cache(k - 1, std::min<SInt>(config_.n, SInt{1} << 20));
 
@@ -753,8 +726,7 @@ void HyperCIGAM<BigInt>::GenerateApproxCSR() {
     }
 }
 
-template <typename BigInt>
-void HyperCIGAM<BigInt>::GenerateApproxBlock(
+void HyperCIGAM::GenerateApproxBlock(
     const SInt k, const SInt dominant, const SInt layer, SInt j_min, SInt j_max, const long double log_block_size,
     LogBinomCache& cache) {
     const long double log_expected =
@@ -836,8 +808,7 @@ void HyperCIGAM<BigInt>::GenerateApproxBlock(
 // contribution within the leaf
 
 // #### Math/ Layer helpers ####
-template <typename BigInt>
-long double HyperCIGAM<BigInt>::RankQuantile(const SInt position) const {
+long double HyperCIGAM::RankQuantile(const SInt position) const {
     if (position >= config_.n) {
         throw ConfigurationError("CIGAM rank position is outside [0, n)");
     }
@@ -845,16 +816,14 @@ long double HyperCIGAM<BigInt>::RankQuantile(const SInt position) const {
     return rank_order_statistics_.Descending(position);
 }
 
-template <typename BigInt>
-long double HyperCIGAM<BigInt>::RankValue(const SInt position) const {
+long double HyperCIGAM::RankValue(const SInt position) const {
 #ifdef KAGEN_ENABLE_HYPER_INSTRUMENTATION
     ++rank_value_calls_;
 #endif
 
     return InverseTruncatedExpCDF(RankQuantile(position));
 }
-template <typename BigInt>
-long double HyperCIGAM<BigInt>::InverseTruncatedExpCDF(const long double u) const {
+long double HyperCIGAM::InverseTruncatedExpCDF(const long double u) const {
     const long double lambda = static_cast<long double>(config_.cigam_lambda);
 
     if (!std::isfinite(u) || u < 0.0L || u > 1.0L) {
@@ -868,8 +837,7 @@ long double HyperCIGAM<BigInt>::InverseTruncatedExpCDF(const long double u) cons
     return std::clamp(rank, 0.0L, 1.0L);
 }
 
-template <typename BigInt>
-void HyperCIGAM<BigInt>::InitLayerBounds() {
+void HyperCIGAM::InitLayerBounds() {
     const SInt n          = config_.n;
     const SInt num_layers = NumLayers();
 
@@ -900,8 +868,7 @@ void HyperCIGAM<BigInt>::InitLayerBounds() {
     }
 }
 
-template <typename BigInt>
-SInt HyperCIGAM<BigInt>::FirstPositionAfterBreakpoint(const long double breakpoint) const {
+SInt HyperCIGAM::FirstPositionAfterBreakpoint(const long double breakpoint) const {
     const SInt n = config_.n;
 
     if (breakpoint >= 1.0L) {
@@ -924,8 +891,7 @@ SInt HyperCIGAM<BigInt>::FirstPositionAfterBreakpoint(const long double breakpoi
     return begin;
 }
 
-template <typename BigInt>
-std::pair<SInt, SInt> HyperCIGAM<BigInt>::LayerEndpointRange(const SInt i, const SInt layer) const {
+std::pair<SInt, SInt> HyperCIGAM::LayerEndpointRange(const SInt i, const SInt layer) const {
     const SInt j_min = std::max<SInt>(i + 1, layer_begin_[layer]);
     const SInt j_end = layer_end_[layer];
 
@@ -936,8 +902,7 @@ std::pair<SInt, SInt> HyperCIGAM<BigInt>::LayerEndpointRange(const SInt i, const
     return {j_min, j_end - 1};
 }
 
-template <typename BigInt>
-long double HyperCIGAM<BigInt>::LogProbabilityForDominant(const SInt i, const SInt layer) const {
+long double HyperCIGAM::LogProbabilityForDominant(const SInt i, const SInt layer) const {
     if (i >= config_.n) {
         throw ConfigurationError("CIGAM dominant position is outside [0, n)");
     }
@@ -963,8 +928,7 @@ long double HyperCIGAM<BigInt>::LogProbabilityForDominant(const SInt i, const SI
     return log_probability;
 }
 
-template <typename BigInt>
-long double HyperCIGAM<BigInt>::LogBlockSize(
+long double HyperCIGAM::LogBlockSize(
     const SInt k, const SInt i, const SInt j_min, const SInt j_max, LogBinomCache& binom_cache) const {
     if (k == 2) {
         return std::log(static_cast<long double>(j_max - j_min + 1));
@@ -981,8 +945,7 @@ long double HyperCIGAM<BigInt>::LogBlockSize(
 }
 
 // #### Endpoint/hyperedge sampling ####
-template <typename BigInt>
-void HyperCIGAM<BigInt>::SampleBoundedHyperedge(
+void HyperCIGAM::SampleBoundedHyperedge(
     const SInt k, const SInt dominant, const SInt j_min, const SInt j_max, const long double log_block_size,
     LogBinomCache& binom_cache, std::vector<SInt>& pins, FloydScratchSet& scratch) {
     pins.clear();
@@ -997,8 +960,7 @@ void HyperCIGAM<BigInt>::SampleBoundedHyperedge(
     pins.push_back(endpoint);
 }
 
-template <typename BigInt>
-SInt HyperCIGAM<BigInt>::SampleEndpoint(
+SInt HyperCIGAM::SampleEndpoint(
     const SInt k, const SInt i, const SInt j_min, const SInt j_max, const long double log_block_size,
     LogBinomCache& binom_cache) {
     assert(k >= 2);
@@ -1062,8 +1024,7 @@ SInt HyperCIGAM<BigInt>::SampleEndpoint(
     return j;
 }
 
-template <typename BigInt>
-SInt HyperCIGAM<BigInt>::EstimateEndpointInitialGuess(
+SInt HyperCIGAM::EstimateEndpointInitialGuess(
     const SInt k, const SInt i, const SInt j_min, const SInt j_max, const long double log_target_prefix,
     LogBinomCache& binom_cache) {
     assert(k > 2);
@@ -1102,8 +1063,7 @@ SInt HyperCIGAM<BigInt>::EstimateEndpointInitialGuess(
     return std::clamp<SInt>(static_cast<SInt>(std::llround(j_estimate)), j_min, j_max);
 }
 
-template <typename BigInt>
-SInt HyperCIGAM<BigInt>::SampleEndpointBinarySearch(
+SInt HyperCIGAM::SampleEndpointBinarySearch(
     const SInt k, const SInt i, const SInt j_min, const SInt j_max, const long double log_target,
     LogBinomCache& binom_cache) {
     const SInt q = k - 1;
@@ -1131,21 +1091,18 @@ SInt HyperCIGAM<BigInt>::SampleEndpointBinarySearch(
 }
 
 // #### Shared sampling / graph helpers
-template <typename BigInt>
-SInt HyperCIGAM<BigInt>::BlockCountSeed(const SInt k, const SInt i, const SInt layer) {
+SInt HyperCIGAM::BlockCountSeed(const SInt k, const SInt i, const SInt layer) {
     return sampling::Spooky::hash(
         static_cast<unsigned long long>(config_.seed) + (static_cast<unsigned long long>(k) * kCountSeedMultiplier)
         + (static_cast<unsigned long long>(i) * kEdgeSeedMultiplier)
         + (static_cast<unsigned long long>(layer) * kRankSeedMultiplier));
 }
 
-template <typename BigInt>
-SInt HyperCIGAM<BigInt>::EdgeSeed(const SInt count_seed) {
+SInt HyperCIGAM::EdgeSeed(const SInt count_seed) {
     return sampling::Spooky::hash(count_seed + kEdgeRankSeedMultiplier);
 }
 
-template <typename BigInt>
-void HyperCIGAM<BigInt>::PushCheckedHyperedge(const std::vector<SInt>& pins, const SInt layer) {
+void HyperCIGAM::PushCheckedHyperedge(const std::vector<SInt>& pins, const SInt layer) {
     AssertHyperedgeInvariants(pins, layer);
 
 #ifndef NDEBUG
@@ -1155,8 +1112,7 @@ void HyperCIGAM<BigInt>::PushCheckedHyperedge(const std::vector<SInt>& pins, con
     PushUncompressedHyperedge(hypergraph_, memory_stats_, pins);
 }
 
-template <typename BigInt>
-void HyperCIGAM<BigInt>::AssertHyperedgeInvariants(
+void HyperCIGAM::AssertHyperedgeInvariants(
     [[maybe_unused]] const std::vector<SInt>& pins, [[maybe_unused]] const SInt layer) const {
 #ifndef NDEBUG
     const SInt j = pins.back();
@@ -1173,8 +1129,7 @@ void HyperCIGAM<BigInt>::AssertHyperedgeInvariants(
 #endif
 }
 
-template <typename BigInt>
-long double HyperCIGAM<BigInt>::CounterUniform01(const std::uint64_t stream_tag, const std::uint64_t index) const {
+long double HyperCIGAM::CounterUniform01(const std::uint64_t stream_tag, const std::uint64_t index) const {
     const std::uint64_t key = static_cast<std::uint64_t>(config_.seed) ^ (stream_tag * 0x9e3779b97f4a7c15ULL)
                               ^ (index * 0xd1b54a32d192ed03ULL);
 
@@ -1187,8 +1142,7 @@ long double HyperCIGAM<BigInt>::CounterUniform01(const std::uint64_t stream_tag,
     return static_cast<long double>(random_word >> 11) * kInverseTwoTo53;
 }
 
-template <typename BigInt>
-typename HyperCIGAM<BigInt>::PythonReferenceRanks HyperCIGAM<BigInt>::GeneratePythonReferenceRanks() const {
+typename HyperCIGAM::PythonReferenceRanks HyperCIGAM::GeneratePythonReferenceRanks() const {
     constexpr std::uint64_t kRankStreamTag = 0x434947414d52414eULL; // "CIGAMRAN"
 
     const SInt n = config_.n;
@@ -1274,8 +1228,7 @@ typename HyperCIGAM<BigInt>::PythonReferenceRanks HyperCIGAM<BigInt>::GeneratePy
     return result;
 }
 
-template <typename BigInt>
-PEID HyperCIGAM<BigInt>::BlockOwner(const SInt k, const SInt dominant, const SInt layer) const {
+PEID HyperCIGAM::BlockOwner(const SInt k, const SInt dominant, const SInt layer) const {
     const std::uint64_t key =
         static_cast<std::uint64_t>(config_.seed) ^ (static_cast<std::uint64_t>(k) * 0x9e3779b97f4a7c15ULL)
         ^ (static_cast<std::uint64_t>(dominant) * 0xd1b54a32d192ed03ULL)
@@ -1286,8 +1239,7 @@ PEID HyperCIGAM<BigInt>::BlockOwner(const SInt k, const SInt dominant, const SIn
     return static_cast<PEID>(hash % static_cast<std::uint64_t>(size_));
 }
 
-template <typename BigInt>
-SInt HyperCIGAM<BigInt>::PythonBlockCountSeed(const SInt k, const SInt dominant, const SInt layer) const {
+SInt HyperCIGAM::PythonBlockCountSeed(const SInt k, const SInt dominant, const SInt layer) const {
     const std::uint64_t key =
         static_cast<std::uint64_t>(config_.seed) + (static_cast<std::uint64_t>(k) * kCountSeedMultiplier)
         + (static_cast<std::uint64_t>(dominant) * kEdgeSeedMultiplier)
@@ -1296,17 +1248,15 @@ SInt HyperCIGAM<BigInt>::PythonBlockCountSeed(const SInt k, const SInt dominant,
     return static_cast<SInt>(sampling::Spooky::hash(static_cast<unsigned long long>(key)));
 }
 
-template <typename BigInt>
-SInt HyperCIGAM<BigInt>::PythonBlockEdgeSeed(const SInt k, const SInt dominant, const SInt layer) const {
+SInt HyperCIGAM::PythonBlockEdgeSeed(const SInt k, const SInt dominant, const SInt layer) const {
     const std::uint64_t key =
         static_cast<std::uint64_t>(PythonBlockCountSeed(k, dominant, layer)) ^ 0x454447455354524dULL; // "EDGESTRM"
 
     return static_cast<SInt>(sampling::Spooky::hash(static_cast<unsigned long long>(key)));
 }
 
-template <typename BigInt>
 CountInt
-HyperCIGAM<BigInt>::PythonBlockPopulation(const SInt k, const SInt dominant, const SInt j_min, const SInt j_max) const {
+HyperCIGAM::PythonBlockPopulation(const SInt k, const SInt dominant, const SInt j_min, const SInt j_max) const {
     if (j_min > j_max) {
         return 0;
     }
@@ -1337,8 +1287,7 @@ HyperCIGAM<BigInt>::PythonBlockPopulation(const SInt k, const SInt dominant, con
     return population;
 }
 
-template <typename BigInt>
-std::vector<SInt> HyperCIGAM<BigInt>::SamplePythonBlockHyperedge(
+std::vector<SInt> HyperCIGAM::SamplePythonBlockHyperedge(
     const SInt k, const SInt dominant, const SInt j_min, const SInt j_max, SInt& sampling_attempts,
     SInt& block_rejections) {
     if (j_min > j_max) {
@@ -1372,8 +1321,7 @@ std::vector<SInt> HyperCIGAM<BigInt>::SamplePythonBlockHyperedge(
     }
 }
 
-template <typename BigInt>
-void HyperCIGAM<BigInt>::GeneratePythonBlock(
+void HyperCIGAM::GeneratePythonBlock(
     const SInt k, const SInt dominant, const SInt layer, const SInt j_min, const SInt j_max,
     const PythonReferenceRanks& ranks) {
     const CountInt population = PythonBlockPopulation(k, dominant, j_min, j_max);
@@ -1477,8 +1425,7 @@ void HyperCIGAM<BigInt>::GeneratePythonBlock(
     }
 }
 
-template <typename BigInt>
-void HyperCIGAM<BigInt>::GeneratePythonDistributedCSR() {
+void HyperCIGAM::GeneratePythonDistributedCSR() {
     ValidateCIGAMConfig(config_);
 
     if (config_.edge_budget > 0.0) {
@@ -1573,8 +1520,7 @@ void HyperCIGAM<BigInt>::GeneratePythonDistributedCSR() {
 }
 
 #ifdef KAGEN_ENABLE_HYPER_INSTRUMENTATION
-template <typename BigInt>
-void HyperCIGAM<BigInt>::AccumulateLogBinomStats(const LogBinomCacheStats& stats) {
+void HyperCIGAM::AccumulateLogBinomStats(const LogBinomCacheStats& stats) {
     log_binom_stats_.map_calls += stats.map_calls;
     log_binom_stats_.map_hits += stats.map_hits;
     log_binom_stats_.map_misses += stats.map_misses;
@@ -1600,9 +1546,7 @@ void HyperCIGAM<BigInt>::AccumulateLogBinomStats(const LogBinomCacheStats& stats
 }
 #endif
 
-template <typename BigInt>
-CountInt
-HyperCIGAM<BigInt>::ExactBlockPopulation(const SInt k, const SInt i, const SInt j_min, const SInt j_max) const {
+CountInt HyperCIGAM::ExactBlockPopulation(const SInt k, const SInt i, const SInt j_min, const SInt j_max) const {
     if (j_min > j_max || j_max - i < k - 1) {
         return 0;
     }
@@ -1628,8 +1572,6 @@ HyperCIGAM<BigInt>::ExactBlockPopulation(const SInt k, const SInt i, const SInt 
 
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wpedantic"
-template class HyperCIGAM<__int128>;
-template class HyperCIGAM<SInt>;
 #pragma GCC diagnostic pop
 
 } // namespace kagen

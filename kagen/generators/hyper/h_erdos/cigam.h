@@ -17,7 +17,6 @@ public:
     CreateCollectively(const PGeneratorConfig& config, PEID rank, PEID size, MPI_Comm comm) const override;
 };
 
-template <typename BigInt>
 class HyperCIGAM : public HypergraphGenerator {
 public:
     //! Edge budgets normalize over all ranks and therefore need `comm` whenever `size > 1`.
@@ -189,11 +188,5 @@ private:
 
     void AssertHyperedgeInvariants(const std::vector<SInt>& pins, SInt layer) const;
 };
-
-#pragma GCC diagnostic push
-#pragma GCC diagnostic ignored "-Wpedantic"
-using HyperCIGAMBig   = HyperCIGAM<__int128>;
-#pragma GCC diagnostic pop
-using HyperCIGAMSmall = HyperCIGAM<SInt>;
 
 } // namespace kagen

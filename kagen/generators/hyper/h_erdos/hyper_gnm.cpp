@@ -17,10 +17,7 @@ namespace kagen {
 
 std::unique_ptr<Generator>
 HyperGNMFactory::Create(const PGeneratorConfig& config, const PEID rank, const PEID size) const {
-    if (config.n <= (1ull << 31)) {
-        return std::make_unique<HyperGNMSmall>(config, rank, size);
-    }
-    return std::make_unique<HyperGNMBig>(config, rank, size);
+    return std::make_unique<HyperGNM>(config, rank, size);
 }
 
 void ValidateHGNMConfig(const PGeneratorConfig& config) {
@@ -37,8 +34,7 @@ void ValidateHGNMConfig(const PGeneratorConfig& config) {
     }
 }
 
-template <typename BigInt>
-HyperGNM<BigInt>::HyperGNM(const PGeneratorConfig& config, const PEID rank, const PEID size)
+HyperGNM::HyperGNM(const PGeneratorConfig& config, const PEID rank, const PEID size)
     : config_(config),
       rank_(rank),
       size_(size),
@@ -51,8 +47,7 @@ HyperGNM<BigInt>::HyperGNM(const PGeneratorConfig& config, const PEID rank, cons
     }
 }
 
-template <typename BigInt>
-std::pair<SInt, SInt> HyperGNM<BigInt>::ResolveSizeRange() const {
+std::pair<SInt, SInt> HyperGNM::ResolveSizeRange() const {
     const SInt lower_bound = config_.size_dist_lower_bound;
     const SInt hard_upper_bound =
         config_.size_dist_upper_bound != 0 ? std::min(config_.size_dist_upper_bound, config_.n) : config_.n;
@@ -64,8 +59,7 @@ std::pair<SInt, SInt> HyperGNM<BigInt>::ResolveSizeRange() const {
     return {lower_bound, hard_upper_bound};
 }
 
-template <typename BigInt>
-double HyperGNM<BigInt>::ValidateAndGetSizeAlpha() const {
+double HyperGNM::ValidateAndGetSizeAlpha() const {
     const double alpha = config_.size_dist_alpha;
     if (alpha <= 0.0 || alpha > 1.0) {
         throw ConfigurationError("Invalid size distribution alpha");
@@ -74,8 +68,7 @@ double HyperGNM<BigInt>::ValidateAndGetSizeAlpha() const {
     return alpha;
 }
 
-template <typename BigInt>
-void HyperGNM<BigInt>::GenerateSizeCountsForConfig(
+void HyperGNM::GenerateSizeCountsForConfig(
     SInt lower_bound, SInt upper_bound, double alpha, std::unordered_map<SInt, SInt>& size_counts) {
     if (config_.size_dist_pin_budget > 0) {
         GenerateBoltzmannPinBudgetSizeCounts(lower_bound, upper_bound, config_.size_dist_pin_budget, size_counts);
@@ -85,13 +78,11 @@ void HyperGNM<BigInt>::GenerateSizeCountsForConfig(
         GenerateRandomGeometricSizeCounts(lower_bound, upper_bound, alpha, size_counts);
     }
 }
-template <typename BigInt>
-std::pair<SInt, SInt> HyperGNM<BigInt>::ComputeLocalVertexRange() const {
+std::pair<SInt, SInt> HyperGNM::ComputeLocalVertexRange() const {
     return BalancedVertexRange(config_.n, rank_, size_);
 }
 
-template <typename BigInt>
-void HyperGNM<BigInt>::LogSizeCounts(const std::unordered_map<SInt, SInt>& size_counts) const {
+void HyperGNM::LogSizeCounts(const std::unordered_map<SInt, SInt>& size_counts) const {
     if (!config_.debug) {
         return;
     }
@@ -105,15 +96,13 @@ void HyperGNM<BigInt>::LogSizeCounts(const std::unordered_map<SInt, SInt>& size_
     }
 }
 
-template <typename BigInt>
-void HyperGNM<BigInt>::GenerateHyperedgesFromPlan(const std::vector<HGNMSizePlan>& plan) {
+void HyperGNM::GenerateHyperedgesFromPlan(const std::vector<HGNMSizePlan>& plan) {
     for (const auto& entry: plan) {
         GenerateHyperedgesOfSize(entry.hyperedge_size, entry.m_k, entry.partition_id, entry.range);
     }
 }
 
-template <typename BigInt>
-void HyperGNM<BigInt>::GenerateCSR() {
+void HyperGNM::GenerateCSR() {
     // Parameter handling
     auto [lower_bound, hard_upper_bound] = ResolveSizeRange();
     double alpha                         = ValidateAndGetSizeAlpha();
@@ -159,8 +148,7 @@ void HyperGNM<BigInt>::GenerateCSR() {
     SetVertexRange(start, end);
 }
 
-template <typename BigInt>
-void HyperGNM<BigInt>::GenerateBoltzmannPinBudgetSizeCounts(
+void HyperGNM::GenerateBoltzmannPinBudgetSizeCounts(
     const SInt lower_bound, const SInt upper_bound, const SInt pin_budget,
     std::unordered_map<SInt, SInt>& size_counts) {
     size_counts.clear();
@@ -184,8 +172,7 @@ void HyperGNM<BigInt>::GenerateBoltzmannPinBudgetSizeCounts(
     size_counts = sampler.Sample();
 }
 
-template <typename BigInt>
-void HyperGNM<BigInt>::GenerateRandomGeometricSizeCounts(
+void HyperGNM::GenerateRandomGeometricSizeCounts(
     const SInt lower, const SInt upper, const double alpha, std::unordered_map<SInt, SInt>& size_counts) {
     SInt remaining_m = config_.m;
 
@@ -225,8 +212,7 @@ void HyperGNM<BigInt>::GenerateRandomGeometricSizeCounts(
     }
 }
 
-template <typename BigInt>
-void HyperGNM<BigInt>::GenerateDeterministicGeometricSizeCounts(
+void HyperGNM::GenerateDeterministicGeometricSizeCounts(
     const SInt lower, const SInt upper, const double decay, std::unordered_map<SInt, SInt>& size_counts) {
     if (decay <= 0.0 || decay > 1.0) {
         throw ConfigurationError("Invalid deterministic size decay");
@@ -256,8 +242,7 @@ void HyperGNM<BigInt>::GenerateDeterministicGeometricSizeCounts(
     }
 }
 
-template <typename BigInt>
-void HyperGNM<BigInt>::FinalizeCSR([[maybe_unused]] MPI_Comm comm) {
+void HyperGNM::FinalizeCSR([[maybe_unused]] MPI_Comm comm) {
 #ifdef KAGEN_ENABLE_HYPER_INSTRUMENTATION
     auto reduce_sum_u64 = [&](const std::uint64_t local) {
         std::uint64_t global = 0;
@@ -344,8 +329,7 @@ void HyperGNM<BigInt>::FinalizeCSR([[maybe_unused]] MPI_Comm comm) {
 #endif
 }
 
-template <typename BigInt>
-void HyperGNM<BigInt>::ValidateExactSparseDensity(
+void HyperGNM::ValidateExactSparseDensity(
     SInt hyperedge_size, SInt local_min_begin, SInt local_min_end, SInt local_m) const {
     const CountInt local_population = MinRangeMassExact(local_min_begin, local_min_end, config_.n, hyperedge_size);
 
@@ -360,16 +344,13 @@ void HyperGNM<BigInt>::ValidateExactSparseDensity(
     }
 }
 
-template <typename BigInt>
-SInt HyperGNM<BigInt>::EdgeSeed(SInt hyperedge_size) const {
+SInt HyperGNM::EdgeSeed(SInt hyperedge_size) const {
     return sampling::Spooky::hash(
         static_cast<unsigned long long>(config_.seed)
         + (static_cast<unsigned long long>(rank_) * kEdgeRankSeedMultiplier)
         + (static_cast<unsigned long long>(hyperedge_size) * kEdgeSeedMultiplier));
 }
-template <typename BigInt>
-void HyperGNM<BigInt>::SampleHyperedgeInto(
-    const SInt minimum_vertex, const SInt hyperedge_size, std::vector<SInt>& pins) {
+void HyperGNM::SampleHyperedgeInto(const SInt minimum_vertex, const SInt hyperedge_size, std::vector<SInt>& pins) {
     pins.clear();
     pins.push_back(minimum_vertex);
 
@@ -377,8 +358,7 @@ void HyperGNM<BigInt>::SampleHyperedgeInto(
         minimum_vertex + 1, config_.n - minimum_vertex - 1, hyperedge_size - 1, mersenne_, pins, floyd_scratch_, 1);
 }
 
-template <typename BigInt>
-bool HyperGNM<BigInt>::TryPushHyperedge(const std::vector<SInt>& pins, HyperedgeSeenSet& local_seen) {
+bool HyperGNM::TryPushHyperedge(const std::vector<SInt>& pins, HyperedgeSeenSet& local_seen) {
     if (config_.allow_duplicates || local_seen.insert(FingerprintPins(pins)).second) {
         PushUncompressedHyperedge(hypergraph_, memory_stats_, pins);
         return true;
@@ -387,8 +367,7 @@ bool HyperGNM<BigInt>::TryPushHyperedge(const std::vector<SInt>& pins, Hyperedge
     return false;
 }
 
-template <typename BigInt>
-void HyperGNM<BigInt>::GenerateSampledHyperedges(
+void HyperGNM::GenerateSampledHyperedges(
     const SInt hyperedge_size, const SInt local_min_begin, const SInt local_min_end, const SInt local_m,
     SInt& edge_seed, LogBinomCache& log_binom_cache) {
     auto local_seen = MakeLocalSeenSet(config_.allow_duplicates, local_m);
@@ -459,11 +438,10 @@ void HyperGNM<BigInt>::GenerateSampledHyperedges(
     }
 }
 
-template <typename BigInt>
 HGNMLocalGenerationRange
-HyperGNM<BigInt>::PrepareLocalGenerationRange(const SInt hyperedge_size, const SInt m_k, const SInt partition_id) {
+HyperGNM::PrepareLocalGenerationRange(const SInt hyperedge_size, const SInt m_k, const SInt partition_id) {
     if (!config_.approx) {
-        ExactFixedCountHyperedgeGenerator<BigInt> exact_generator(
+        ExactFixedCountHyperedgeGenerator exact_generator(
             config_, partition_id, config_.k, rng_, mersenne_, hypergraph_, memory_stats_, floyd_scratch_,
             debug_logger_ ? &*debug_logger_ : nullptr, &next_debug_hyperedge_id_
 #ifdef KAGEN_ENABLE_HYPER_INSTRUMENTATION
@@ -496,15 +474,14 @@ HyperGNM<BigInt>::PrepareLocalGenerationRange(const SInt hyperedge_size, const S
     };
 }
 
-template <typename BigInt>
-void HyperGNM<BigInt>::GenerateHyperedgesOfSize(
+void HyperGNM::GenerateHyperedgesOfSize(
     const SInt hyperedge_size, const SInt m_k, const SInt partition_id, const HGNMLocalGenerationRange& data) {
     if (hyperedge_size == 0 || hyperedge_size > config_.n || m_k == 0) {
         return;
     }
 
     if (!data.use_approx) {
-        ExactFixedCountHyperedgeGenerator<BigInt> exact_generator(
+        ExactFixedCountHyperedgeGenerator exact_generator(
             config_, partition_id, config_.k, rng_, mersenne_, hypergraph_, memory_stats_, floyd_scratch_,
             debug_logger_ ? &*debug_logger_ : nullptr, &next_debug_hyperedge_id_
 #ifdef KAGEN_ENABLE_HYPER_INSTRUMENTATION
@@ -541,9 +518,7 @@ void HyperGNM<BigInt>::GenerateHyperedgesOfSize(
     AccumulateCacheStats(log_binom_cache, cache_size);
 }
 
-template <typename BigInt>
-SInt HyperGNM<BigInt>::ApproximateLocalHyperedgeCount(
-    const SInt hyperedge_size, const SInt m_k, const SInt partition_id) {
+SInt HyperGNM::ApproximateLocalHyperedgeCount(const SInt hyperedge_size, const SInt m_k, const SInt partition_id) {
     if (config_.k == 1) {
         return m_k;
     }
@@ -560,8 +535,7 @@ SInt HyperGNM<BigInt>::ApproximateLocalHyperedgeCount(
     return result;
 }
 
-template <typename BigInt>
-SInt HyperGNM<BigInt>::RankSplitSeed(SInt hyperedge_size, SInt rank_begin, SInt rank_end, SInt level) const {
+SInt HyperGNM::RankSplitSeed(SInt hyperedge_size, SInt rank_begin, SInt rank_end, SInt level) const {
     return sampling::Spooky::hash(
         (static_cast<unsigned long long>(config_.seed) * kGNMCountSeedMultiplier)
         + (static_cast<unsigned long long>(hyperedge_size) * kCountSeedMultiplier)
@@ -570,8 +544,7 @@ SInt HyperGNM<BigInt>::RankSplitSeed(SInt hyperedge_size, SInt rank_begin, SInt 
         + static_cast<unsigned long long>(level));
 }
 
-template <typename BigInt>
-void HyperGNM<BigInt>::AccumulateCacheStats(
+void HyperGNM::AccumulateCacheStats(
     [[maybe_unused]] const LogBinomCache& cache, [[maybe_unused]] const std::size_t requested_capacity) {
 #ifdef KAGEN_ENABLE_HYPER_INSTRUMENTATION
     const LogBinomCacheStats& stats = cache.stats;
@@ -615,8 +588,7 @@ void HyperGNM<BigInt>::AccumulateCacheStats(
 #endif
 }
 
-template <typename BigInt>
-SInt HyperGNM<BigInt>::ApproximateLocalHyperedgeCountRecursive(
+SInt HyperGNM::ApproximateLocalHyperedgeCountRecursive(
     const SInt hyperedge_size, const SInt rank_begin, const SInt rank_end, const SInt target_rank,
     const long double population_mass, const SInt draws, const SInt level, LogBinomCache& log_binom_cache) {
     if (draws == 0 || population_mass <= 0.0L) {
@@ -672,8 +644,6 @@ SInt HyperGNM<BigInt>::ApproximateLocalHyperedgeCountRecursive(
 
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wpedantic"
-template class HyperGNM<__int128>;
-template class HyperGNM<SInt>;
 #pragma GCC diagnostic pop
 
 } // namespace kagen
