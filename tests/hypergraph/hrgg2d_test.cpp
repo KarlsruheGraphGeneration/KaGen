@@ -10,6 +10,7 @@
 #include <cstddef>
 #include <unordered_set>
 #include <utility>
+#include <vector>
 
 using namespace kagen;
 
@@ -309,4 +310,76 @@ TEST(HRGG2DTest, RejectsUnreachablePinBudget) {
 
     config.size_dist_pin_budget = 640;
     EXPECT_NO_THROW(factory.NormalizeParameters(config, rank, size, false));
+}
+
+TEST(HRGG2DTest, CentersCoverDomainWhenFewerHyperedgesThanCells) {
+    auto config = BaseConfig();
+
+    config.n = 65536;
+    config.m = 200;
+    config.r = 0.01;
+
+    const auto hypergraph = GenerateAndGather(config);
+
+    if (!IsRoot()) {
+        return;
+    }
+
+    ASSERT_EQ(hypergraph.size(), static_cast<std::size_t>(config.m));
+
+    //
+    // Vertex IDs follow the chunk/cell layout, so centers confined to a strip of the domain show up as pins
+    // concentrated in a band of IDs. Independent uniform centers put about a quarter of the pins into the lowest
+    // quarter of IDs.
+    //
+    std::size_t pins = 0;
+    std::size_t low  = 0;
+    for (const auto& edge: hypergraph) {
+        for (const SInt pin: edge) {
+            ++pins;
+            low += pin < config.n / 4 ? 1 : 0;
+        }
+    }
+
+    ASSERT_GT(pins, std::size_t{0});
+    EXPECT_LT(static_cast<double>(low) / static_cast<double>(pins), 0.4);
+}
+
+TEST(HRGG2DTest, VertexDegreesAreNotUnderdispersed) {
+    auto config = BaseConfig();
+
+    config.n = 65536;
+    config.m = 16384;
+    config.r = 0.01;
+
+    const auto hypergraph = GenerateAndGather(config);
+
+    if (!IsRoot()) {
+        return;
+    }
+
+    //
+    // With independent uniform centers, an interior vertex has a Binomial(m, pi r^2) degree, so the degree
+    // variance is close to the mean. Placing the same number of centers in every cell makes the degrees
+    // markedly more regular (variance / mean ~ 0.65 here).
+    //
+    std::vector<double> degree(config.n, 0.0);
+    for (const auto& edge: hypergraph) {
+        for (const SInt pin: edge) {
+            degree[pin] += 1.0;
+        }
+    }
+
+    double sum    = 0.0;
+    double sum_sq = 0.0;
+    for (const double d: degree) {
+        sum += d;
+        sum_sq += d * d;
+    }
+
+    const double mean     = sum / static_cast<double>(config.n);
+    const double variance = (sum_sq / static_cast<double>(config.n)) - (mean * mean);
+
+    ASSERT_GT(mean, 0.0);
+    EXPECT_GT(variance / mean, 0.85);
 }

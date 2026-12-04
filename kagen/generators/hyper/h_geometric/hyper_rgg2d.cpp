@@ -170,12 +170,6 @@ void HyperRGG2D::GenerateEdges(const SInt chunk_row, const SInt chunk_column) {
         throw ConfigurationError("Invalid grid: total_cells overflow");
     }
 
-    const SInt total_cells = total_cells_per_dim * total_cells_per_dim;
-
-    if (!policy_) {
-        throw std::logic_error("HRGG2D policy was not initialized");
-    }
-
     HyperedgeBuilder<HyperRGG2DPolicy> builder(*policy_, config_, debug_logger_ ? &*debug_logger_ : nullptr);
 
     LPFloat lower_bound = static_cast<LPFloat>(policy_->MinimumRadius({}));
@@ -189,9 +183,20 @@ void HyperRGG2D::GenerateEdges(const SInt chunk_row, const SInt chunk_column) {
         upper_bound = static_cast<LPFloat>(config_.max_hyperedge_radius);
     }
 
-    const SInt    base_m     = config_.m / total_cells;
-    const SInt    remainder  = config_.m % total_cells;
     const LPFloat cell_width = LPFloat{1.0} / static_cast<LPFloat>(total_cells_per_dim);
+
+    const auto [chunk_centers, chunk_center_offset] = CenterChunkCountAndOffset(chunk_id);
+
+    std::vector<SInt> cell_centers(cells_per_chunk_, 0);
+    SampleCellCenterCounts(chunk_id, 0, cells_per_chunk_, chunk_centers, 1, cell_centers);
+
+    // Global ID of the first center of each cell: centers of earlier chunks, then of earlier cells of this chunk.
+    std::vector<SInt> cell_center_offset(cells_per_chunk_);
+    SInt              next_center = chunk_center_offset;
+    for (SInt cell_id = 0; cell_id < cells_per_chunk_; ++cell_id) {
+        cell_center_offset[cell_id] = next_center;
+        next_center += cell_centers[cell_id];
+    }
 
     CenterSampler sampler(*this, cell_width, lower_bound, upper_bound);
 
@@ -199,10 +204,10 @@ void HyperRGG2D::GenerateEdges(const SInt chunk_row, const SInt chunk_column) {
         for (SInt cell_column = 0; cell_column < cells_per_dim_; ++cell_column) {
             const auto cell = GetCellPosition(chunk_row, chunk_column, cell_row, cell_column, total_cells_per_dim);
 
-            const SInt cell_m = base_m + static_cast<SInt>(cell.global_cell_id < remainder);
+            const SInt first_center = cell_center_offset[cell.cell_id];
 
-            for (SInt emitted = 0; emitted < cell_m; emitted++) {
-                builder.Build(sampler.Sample(chunk_id, cell, emitted, base_m, remainder));
+            for (SInt emitted = 0; emitted < cell_centers[cell.cell_id]; ++emitted) {
+                builder.Build(sampler.Sample(chunk_id, cell, first_center + emitted));
             }
         }
     }
@@ -303,9 +308,7 @@ HyperRGG2D::CenterSampler::CenterSampler(HyperRGG2D& gen, LPFloat cell_width, LP
       upper_bound_(upper_bound) {}
 
 HyperRGG2D::Center
-HyperRGG2D::CenterSampler::Sample(SInt chunk_id, const CellPosition& cell, SInt emitted, SInt base_m, SInt remainder) {
-    const SInt sampled_center_id = (cell.global_cell_id * base_m) + std::min(cell.global_cell_id, remainder) + emitted;
-
+HyperRGG2D::CenterSampler::Sample(const SInt chunk_id, const CellPosition& cell, const SInt sampled_center_id) {
     const SInt center_seed = sampling::Spooky::hash(gen_.config_.seed + (17 * sampled_center_id));
 
     gen_.mersenne.RandomInit(center_seed);
@@ -348,6 +351,90 @@ SInt HyperRGG2D::SampleLeftCellCount(
     const LPFloat probability = static_cast<LPFloat>(left_cells) / static_cast<LPFloat>(total_cells);
 
     return rng_.GenerateBinomial(seed, vertices, std::clamp(probability, LPFloat{0.0}, LPFloat{1.0}));
+}
+
+namespace {
+constexpr SInt kCenterChunkSalt = 0x5ec7e2c3a1b2d4e7ULL;
+constexpr SInt kCenterCellSalt  = 0x2c1b3c6d4f8e9a07ULL;
+} // namespace
+
+std::pair<SInt, SInt> HyperRGG2D::CenterChunkCountAndOffset(const SInt chunk_id) {
+    SInt chunk_row    = 0;
+    SInt chunk_column = 0;
+    Decode(chunk_id, chunk_column, chunk_row);
+
+    SInt centers      = config_.m;
+    SInt offset       = 0;
+    SInt row_k        = chunks_per_dim_;
+    SInt column_k     = chunks_per_dim_;
+    SInt start_row    = 0;
+    SInt start_column = 0;
+
+    // Same quadrant recursion as Geometric2D::ComputeChunk, descending only towards the requested chunk. Centers
+    // in the upper half come before those in the lower half, and left before right.
+    for (SInt level = 1; (row_k > 1 || column_k > 1) && centers > 0; ++level) {
+        const SInt row_splitter    = (row_k + 1) / 2;
+        const SInt column_splitter = (column_k + 1) / 2;
+
+        const SInt node = Encode(start_column, start_row) + (level * total_chunks_);
+        const SInt seed = sampling::Spooky::hash(config_.seed ^ sampling::Spooky::hash(node + kCenterChunkSalt));
+
+        const SInt upper = rng_.GenerateBinomial(
+            seed, centers, static_cast<LPFloat>(row_splitter) / static_cast<LPFloat>(row_k));
+
+        const bool in_upper = chunk_row < start_row + row_splitter;
+        if (in_upper) {
+            centers = upper;
+            row_k   = row_splitter;
+        } else {
+            offset += upper;
+            centers -= upper;
+            start_row += row_splitter;
+            row_k -= row_splitter;
+        }
+
+        const SInt left = rng_.GenerateBinomial(
+            sampling::Spooky::hash(seed + (in_upper ? 1 : 2)), centers,
+            static_cast<LPFloat>(column_splitter) / static_cast<LPFloat>(column_k));
+
+        if (chunk_column < start_column + column_splitter) {
+            centers  = left;
+            column_k = column_splitter;
+        } else {
+            offset += left;
+            centers -= left;
+            start_column += column_splitter;
+            column_k -= column_splitter;
+        }
+    }
+
+    return {centers, offset};
+}
+
+void HyperRGG2D::SampleCellCenterCounts(
+    const SInt chunk_id, const SInt begin_cell, const SInt end_cell, const SInt centers, const SInt tree_node,
+    std::vector<SInt>& counts) {
+    if (centers == 0) {
+        return;
+    }
+
+    if (end_cell - begin_cell == 1) {
+        counts[begin_cell] = centers;
+        return;
+    }
+
+    const SInt middle = begin_cell + ((end_cell - begin_cell) / 2);
+
+    const SInt seed = sampling::Spooky::hash(
+        config_.seed ^ sampling::Spooky::hash(chunk_id + kCenterCellSalt)
+        ^ sampling::Spooky::hash(tree_node + 0xd1b54a32d192ed03ULL));
+
+    const SInt left = rng_.GenerateBinomial(
+        seed, centers,
+        static_cast<LPFloat>(middle - begin_cell) / static_cast<LPFloat>(end_cell - begin_cell));
+
+    SampleCellCenterCounts(chunk_id, begin_cell, middle, left, 2 * tree_node, counts);
+    SampleCellCenterCounts(chunk_id, middle, end_cell, centers - left, (2 * tree_node) + 1, counts);
 }
 
 HyperRGG2D::CellMetadata HyperRGG2D::ReconstructCellMetadata(const SInt chunk_id, const SInt cell_id) {

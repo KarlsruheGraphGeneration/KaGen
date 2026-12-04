@@ -73,6 +73,15 @@ private:
 
     SInt SampleLeftCellCount(SInt chunk_id, SInt tree_node, SInt vertices, SInt left_cells, SInt total_cells);
 
+    //! Hyperedge centers are m independent uniform points. Their number per chunk (and the number of centers in
+    //! all chunks before it) follows from a recursive binomial split of m over the chunk grid, and their number per
+    //! cell from a binomial split tree over the cells of the chunk -- the same communication-free scheme as for
+    //! vertices, with separate seeds.
+    std::pair<SInt, SInt> CenterChunkCountAndOffset(SInt chunk_id);
+
+    void SampleCellCenterCounts(
+        SInt chunk_id, SInt begin_cell, SInt end_cell, SInt centers, SInt tree_node, std::vector<SInt>& counts);
+
     void GenerateRemoteCellVertices(SInt chunk_id, SInt cell_id, std::vector<Vertex>& buffer);
     void GenerateCells(SInt chunk_id) override;
 
@@ -116,7 +125,7 @@ private:
     public:
         CenterSampler(HyperRGG2D& gen, LPFloat cell_width, LPFloat lower_bound, LPFloat upper_bound);
 
-        Center Sample(SInt chunk_id, const CellPosition& cell, SInt emitted, SInt base_m, SInt remainder);
+        Center Sample(SInt chunk_id, const CellPosition& cell, SInt sampled_center_id);
 
     private:
         HyperRGG2D& gen_;
