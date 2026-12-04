@@ -777,10 +777,8 @@ For hypergraphs, checks incidence arrays, vertex IDs, duplicate pins and model-s
             "--periodic", config.periodic,
             "Enables the periodic boundary condition. If enabled the generated path is a cycle.");
 
-        auto* params = cmd->add_option_group("Parameters");
-        add_option_n(params);
-        params->require_option(1);
-        params->silent();
+        add_option_n(cmd)->required();
+        cmd->add_option("-p,--prob", config.p, "Probability of keeping each edge, in (0, 1] (default: 1)");
     }
 
     { // BA

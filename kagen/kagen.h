@@ -2,7 +2,9 @@
 
 #ifdef __cplusplus
     #include <algorithm>
+    #include <cstddef>
     #include <cstdint>
+    #include <iterator>
     #include <limits>
     #include <memory>
     #include <string>
@@ -236,6 +238,89 @@ enum class StreamingMode {
 
 #ifdef __cplusplus
 namespace kagen {
+struct Graph;
+
+/*!
+ * Read-only view of the local edges of a graph, independent of its representation.
+ *
+ * Iterating yields `(u, v)` pairs of global vertex IDs: for an edge list, in the order of `Graph::edges`; for CSR, in
+ * the order of `adjncy`, with `u` taken from `vertex_range`. The view only refers to the graph's arrays: it must not
+ * outlive them, and it is invalidated when they are modified. Constructing it from a temporary is rejected.
+ *
+ * Usage: `for (const auto& [u, v]: graph.Edges()) { ... }`
+ */
+class EdgeRange {
+public:
+    using Vertex = SInt;
+    using Edge   = std::pair<Vertex, Vertex>;
+
+    explicit EdgeRange(const Edgelist& edgelist) noexcept;
+    explicit EdgeRange(Edgelist&&) = delete;
+
+    EdgeRange(const XadjArray& xadj, const AdjncyArray& adjncy, VertexRange vertex_range) noexcept;
+    EdgeRange(XadjArray&&, const AdjncyArray&, VertexRange)  = delete;
+    EdgeRange(const XadjArray&, AdjncyArray&&, VertexRange)  = delete;
+    EdgeRange(XadjArray&&, AdjncyArray&&, VertexRange)       = delete;
+
+    explicit EdgeRange(const Graph& graph) noexcept;
+    explicit EdgeRange(Graph&&) = delete;
+
+    //! Iterates over the edges of the range. Iterators stay valid when the EdgeRange object itself is destroyed, as
+    //! long as the graph's arrays are alive and unmodified. Dereferencing yields the edge by value.
+    class iterator {
+    public:
+        // Edges are computed on the fly and returned by value: a forward iterator in C++20 terms, an input iterator
+        // for the C++17 iterator categories, which require references into storage.
+        using iterator_concept  = std::forward_iterator_tag;
+        using iterator_category = std::input_iterator_tag;
+        using value_type        = Edge;
+        using difference_type   = std::ptrdiff_t;
+        using reference         = Edge;
+        using pointer           = void;
+
+        iterator() noexcept = default;
+
+        //! Position of the current edge in `Graph::edges` (edge list) or `Graph::adjncy` (CSR).
+        std::size_t edge_index() const noexcept;
+
+        reference operator*() const noexcept;
+
+        iterator& operator++() noexcept;
+        iterator  operator++(int) noexcept;
+
+        bool operator==(const iterator& other) const noexcept;
+        bool operator!=(const iterator& other) const noexcept;
+
+    private:
+        friend class EdgeRange;
+
+        // Exactly one of edgelist_ and xadj_/adjncy_ is set, unless the iterator is default-constructed.
+        const Edgelist*    edgelist_{nullptr};
+        const XadjArray*   xadj_{nullptr};
+        const AdjncyArray* adjncy_{nullptr};
+        Vertex             vertex_base_{0};
+
+        std::size_t u_{0};   // CSR: current local vertex
+        std::size_t off_{0}; // current position in edges (edge list) or adjncy (CSR)
+
+        void skip_empty_csr_vertices() noexcept;
+    };
+
+    iterator begin() const noexcept;
+    iterator end() const noexcept;
+
+    //! Number of local edges.
+    std::size_t size() const noexcept;
+    bool        empty() const noexcept;
+
+private:
+    const Edgelist*    edgelist_{nullptr};
+    const XadjArray*   xadj_{nullptr};
+    const AdjncyArray* adjncy_{nullptr};
+    Vertex             vertex_base_{0};
+
+    iterator make_iterator() const noexcept;
+};
 
 struct Graph {
     VertexRange         vertex_range;
@@ -259,6 +344,11 @@ struct Graph {
     SInt NumberOfLocalEdges() const;
 
     SInt NumberOfGlobalEdges() const;
+
+    //! Read-only view of the local edges, independent of the representation; see EdgeRange.
+    EdgeRange Edges() const& noexcept;
+    //! Rejected: the view would refer to a destroyed graph.
+    EdgeRange Edges() && = delete;
 
     void SortEdgelist();
 

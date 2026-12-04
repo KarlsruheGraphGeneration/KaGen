@@ -88,9 +88,10 @@ Grid3DFactory::NormalizeParameters(PGeneratorConfig config, PEID, const PEID siz
         config.p = (2.0 * config.m) / max_directed_edges;
         if (output) {
             std::cout << "Setting edge probability to " << config.p << std::endl;
-            if (config.p > 1) {
-                throw  ConfigurationError("Configuration infeasible, too many edges");
-            }
+        }
+        // Must hold even without output: edges are sampled with probability p, undefined for p > 1.
+        if (config.p > 1) {
+            throw ConfigurationError("Configuration infeasible, too many edges");
         }
     }
 

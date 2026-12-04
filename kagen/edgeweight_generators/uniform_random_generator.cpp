@@ -1,7 +1,6 @@
 #include "kagen/edgeweight_generators/uniform_random_generator.h"
 
 #include "kagen/context.h"
-#include "kagen/edge_range.h"
 #include "kagen/kagen.h"
 #include "kagen/tools/converter.h"
 #include "kagen/tools/utils.h"

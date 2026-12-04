@@ -1,7 +1,6 @@
 #pragma once
 
 #include "kagen/context.h"
-#include "kagen/edge_range.h"
 #include "kagen/edgeweight_generators/edge_weight_generator.h"
 #include "kagen/kagen.h"
 

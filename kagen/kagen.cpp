@@ -874,6 +874,7 @@ Graph KaGen::GenerateGrid3D_NM(const SInt n, const SInt m, const bool periodic, 
 Graph KaGen::GenerateDirectedPath(unsigned long long n, bool permute, bool periodic) {
     config_->generator = GeneratorType::PATH_DIRECTED;
     config_->n         = n;
+    config_->p         = 1.0; // do not inherit p from an earlier call, e.g. GenerateDirectedGNP()
     config_->permute   = permute;
     config_->periodic  = periodic;
     return std::get<Graph>(GenerateInMemory(*config_, representation_, comm_));

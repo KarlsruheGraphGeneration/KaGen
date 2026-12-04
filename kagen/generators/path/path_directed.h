@@ -12,6 +12,9 @@ public:
     std::unique_ptr<Generator> Create(const PGeneratorConfig& config, PEID rank, PEID size) const final;
 };
 
+//! Edge probability of the directed path; p == 0 (not set) keeps every edge.
+LPFloat PathEdgeProbability(const PGeneratorConfig& config);
+
 class PathDirected : public virtual Generator, private EdgeListOnlyGenerator {
 public:
     PathDirected(const PGeneratorConfig& config, const PEID rank, const PEID size);
