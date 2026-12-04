@@ -246,6 +246,16 @@ By default, the graph is represented as an edge list, i.e., a vector `kagen::Gra
 To generate a graph in compressed sparse row (CSR) format, call `kagen::KaGen::UseCSRRepresentation()` before generating the graph. 
 Then, access the graph via `kagen::Graph::xadj[]` and `kagen::Graph::adjncy[]`.
 
+To iterate over the local edges independently of the representation, use `kagen::Graph::Edges()`:
+
+```cpp
+for (const auto& [u, v]: graph.Edges()) {
+    // u, v are global vertex IDs
+}
+```
+
+The returned `kagen::EdgeRange` is a view: it must not outlive the graph.
+
 ## General Graph Format
 
 Unless noted otherwise, KaGen generates **simple**, **undirected** graphs, i.e.,

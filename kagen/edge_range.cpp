@@ -1,200 +1,114 @@
-#include "kagen/edge_range.h"
+#include "kagen/kagen.h"
 
 #include <cassert>
 #include <memory>
 
 namespace kagen {
 
-EdgeRange::EdgeRange(const Edgelist& edgelist) noexcept
-    : representation_(GraphRepresentation::EDGE_LIST),
-      edgelist_ptr_(std::addressof(edgelist)),
-      xadj_ptr_(nullptr),
-      adjncy_ptr_(nullptr),
-      vertex_base_(Vertex(0)) {}
+EdgeRange::EdgeRange(const Edgelist& edgelist) noexcept : edgelist_(std::addressof(edgelist)) {}
 
-EdgeRange::EdgeRange(const XadjArray& xadj, const AdjncyArray& adjncy, VertexRange vertex_range) noexcept
-    : representation_(GraphRepresentation::CSR),
-      edgelist_ptr_(nullptr),
-      xadj_ptr_(std::addressof(xadj)),
-      adjncy_ptr_(std::addressof(adjncy)),
-      vertex_base_(vertex_range.first) {
-    assert(xadj_ptr_->size() >= 1);
+EdgeRange::EdgeRange(const XadjArray& xadj, const AdjncyArray& adjncy, const VertexRange vertex_range) noexcept
+    : xadj_(std::addressof(xadj)),
+      adjncy_(std::addressof(adjncy)),
+      vertex_base_(vertex_range.first) {}
+
+EdgeRange::EdgeRange(const Graph& graph) noexcept
+    : EdgeRange(
+          graph.representation == GraphRepresentation::EDGE_LIST
+              ? EdgeRange(graph.edges)
+              : EdgeRange(graph.xadj, graph.adjncy, graph.vertex_range)) {}
+
+EdgeRange Graph::Edges() const& noexcept {
+    return EdgeRange(*this);
 }
 
-EdgeRange::EdgeRange(const Graph& graph) noexcept : EdgeRange(FromGraph(graph)) {}
+EdgeRange::iterator EdgeRange::make_iterator() const noexcept {
+    iterator it;
+    it.edgelist_    = edgelist_;
+    it.xadj_        = xadj_;
+    it.adjncy_      = adjncy_;
+    it.vertex_base_ = vertex_base_;
+    return it;
+}
 
-EdgeRange EdgeRange::FromGraph(const Graph& g) noexcept {
-    if (g.representation == GraphRepresentation::EDGE_LIST) {
-        return EdgeRange(g.edges);
-    } else {
-        return EdgeRange(g.xadj, g.adjncy, g.vertex_range);
+EdgeRange::iterator EdgeRange::begin() const noexcept {
+    iterator it = make_iterator();
+    if (xadj_ != nullptr) {
+        it.off_ = xadj_->empty() ? 0 : xadj_->front();
+        it.skip_empty_csr_vertices();
     }
-}
-
-EdgeRange::iterator EdgeRange::iterator::edgelist_begin(const EdgeRange* parent) noexcept {
-    iterator it;
-    it.parent_ = parent;
-    it.idx_    = 0;
-    it.load_current();
     return it;
 }
 
-EdgeRange::iterator EdgeRange::iterator::edgelist_end(const EdgeRange* parent) noexcept {
-    iterator it;
-    it.parent_ = parent;
-    it.idx_    = parent->edgelist_ptr_->size();
+EdgeRange::iterator EdgeRange::end() const noexcept {
+    iterator it = make_iterator();
+    if (xadj_ != nullptr) {
+        // Canonical end state, also reached by skip_empty_csr_vertices().
+        it.u_   = xadj_->empty() ? 0 : xadj_->size() - 1;
+        it.off_ = adjncy_->size();
+    } else if (edgelist_ != nullptr) {
+        it.off_ = edgelist_->size();
+    }
     return it;
 }
 
-EdgeRange::iterator EdgeRange::iterator::csr_begin(const EdgeRange* parent) noexcept {
-    iterator it;
-    it.parent_ = parent;
-    it.u_      = 0;
-    it.off_    = 0;
-    it.init_csr_begin(); // finds first valid (u,off) or sets to end
-    it.load_current();
-    return it;
+std::size_t EdgeRange::size() const noexcept {
+    if (edgelist_ != nullptr) {
+        return edgelist_->size();
+    }
+    return adjncy_ != nullptr ? adjncy_->size() : 0;
 }
 
-EdgeRange::iterator EdgeRange::iterator::csr_end(const EdgeRange* parent) noexcept {
-    iterator it;
-    it.parent_ = parent;
-    it.u_      = parent->xadj_ptr_->size() == 0 ? 0u : parent->xadj_ptr_->size() - 1;
-    it.off_    = parent->adjncy_ptr_->size();
-    return it;
+bool EdgeRange::empty() const noexcept {
+    return size() == 0;
 }
 
 std::size_t EdgeRange::iterator::edge_index() const noexcept {
-    if (parent_->representation_ == GraphRepresentation::EDGE_LIST) {
-        return idx_;
-    } else {
-        return off_;
-    }
+    return off_;
 }
 
-EdgeRange::iterator::value_type EdgeRange::iterator::operator*() const noexcept {
-    return cur_;
+EdgeRange::iterator::reference EdgeRange::iterator::operator*() const noexcept {
+    if (edgelist_ != nullptr) {
+        assert(off_ < edgelist_->size());
+        return (*edgelist_)[off_];
+    }
+    assert(xadj_ != nullptr && off_ < adjncy_->size());
+    return {static_cast<Vertex>(u_) + vertex_base_, (*adjncy_)[off_]};
 }
 
-EdgeRange::iterator& EdgeRange::iterator::operator++() {
-    assert(parent_ != nullptr);
-
-    if (parent_->representation_ == GraphRepresentation::EDGE_LIST) {
-        ++idx_;
-        load_current();
-        return *this;
+EdgeRange::iterator& EdgeRange::iterator::operator++() noexcept {
+    ++off_;
+    if (xadj_ != nullptr) {
+        skip_empty_csr_vertices();
     }
-
-    advance_to_next_valid_csr();
-    load_current();
     return *this;
 }
 
-EdgeRange::iterator EdgeRange::iterator::operator++(int) {
+EdgeRange::iterator EdgeRange::iterator::operator++(int) noexcept {
     iterator tmp = *this;
     ++(*this);
     return tmp;
 }
 
 bool EdgeRange::iterator::operator==(const iterator& other) const noexcept {
-    // must belong to same parent to compare reliably
-    if (parent_ != other.parent_)
-        return false;
-    if (parent_ == nullptr)
-        return true; // both default constructed?
-    if (parent_->representation_ != other.parent_->representation_)
-        return false;
-    if (parent_->representation_ == GraphRepresentation::EDGE_LIST) {
-        return idx_ == other.idx_;
-    } else {
-        return (u_ == other.u_) && (off_ == other.off_);
-    }
+    // Iterators over different arrays never compare equal; u_ is determined by off_ within one CSR graph.
+    return edgelist_ == other.edgelist_ && xadj_ == other.xadj_ && adjncy_ == other.adjncy_ && off_ == other.off_;
 }
 
 bool EdgeRange::iterator::operator!=(const iterator& other) const noexcept {
     return !(*this == other);
 }
 
-void EdgeRange::iterator::load_current() noexcept {
-    if (parent_->representation_ == GraphRepresentation::EDGE_LIST) {
-        const auto& elist = *parent_->edgelist_ptr_;
-        if (idx_ < elist.size()) {
-            cur_ = elist[idx_];
-        }
-        // else leave cur_ unspecified for end()
-    } else {
-        const auto&       xadj    = *parent_->xadj_ptr_;
-        const auto&       adjncy  = *parent_->adjncy_ptr_;
-        const std::size_t n_local = xadj.empty() ? 0 : (xadj.size() - 1);
-        if (u_ >= n_local || off_ >= adjncy.size()) {
-            // end iterator; cur_ remains unspecified
-            return;
-        }
-        Vertex u_global = static_cast<Vertex>(u_) + parent_->vertex_base_;
-        Vertex v_global = adjncy[off_];
-        cur_.first      = u_global;
-        cur_.second     = v_global;
-    }
-}
-
-void EdgeRange::iterator::init_csr_begin() noexcept {
-    const auto&       xadj    = *parent_->xadj_ptr_;
-    const auto&       adjncy  = *parent_->adjncy_ptr_;
-    const std::size_t n_local = xadj.empty() ? 0 : (xadj.size() - 1);
-    if (n_local == 0) {
-        // empty CSR: set end
-        u_   = 0;
-        off_ = 0;
-        return;
-    }
-    off_ = xadj[0];
-    u_   = 0;
-    // skip vertices with empty adjacency ranges
+void EdgeRange::iterator::skip_empty_csr_vertices() noexcept {
+    // Advance u_ to the vertex owning off_, skipping vertices without edges; normalize to end() when done.
+    const auto&       xadj    = *xadj_;
+    const std::size_t n_local = xadj.empty() ? 0 : xadj.size() - 1;
     while (u_ < n_local && off_ >= xadj[u_ + 1]) {
         ++u_;
-        if (u_ < n_local)
-            off_ = xadj[u_];
     }
     if (u_ >= n_local) {
-        // set to end state
         u_   = n_local;
-        off_ = adjncy.size();
-    }
-}
-
-void EdgeRange::iterator::advance_to_next_valid_csr() noexcept {
-    // CSR: advance off_, move to next vertex if necessary
-    ++off_;
-    const auto&       xadj    = *parent_->xadj_ptr_;
-    const std::size_t n_local = xadj.empty() ? 0 : (xadj.size() - 1);
-    while (u_ < n_local && off_ >= xadj[u_ + 1]) {
-        ++u_;
-        if (u_ < n_local)
-            off_ = xadj[u_];
-    }
-    if (u_ >= n_local) {
-        // set canonical end state
-        off_ = parent_->adjncy_ptr_->size();
-    }
-}
-
-EdgeRange::iterator EdgeRange::begin() const noexcept {
-    if (representation_ == GraphRepresentation::EDGE_LIST)
-        return iterator::edgelist_begin(this);
-    return iterator::csr_begin(this);
-}
-
-EdgeRange::iterator EdgeRange::end() const noexcept {
-    if (representation_ == GraphRepresentation::EDGE_LIST)
-        return iterator::edgelist_end(this);
-    return iterator::csr_end(this);
-}
-
-std::size_t EdgeRange::size() const noexcept {
-    if (representation_ == GraphRepresentation::EDGE_LIST) {
-        return edgelist_ptr_->size();
-    } else {
-        return adjncy_ptr_->size();
+        off_ = adjncy_->size();
     }
 }
 
