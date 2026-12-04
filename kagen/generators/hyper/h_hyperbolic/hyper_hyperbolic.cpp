@@ -15,6 +15,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <numbers>
 #ifdef KAGEN_ENABLE_HYPER_INSTRUMENTATION
     #include <iostream>
 #endif

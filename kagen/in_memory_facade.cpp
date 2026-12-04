@@ -16,6 +16,10 @@
 #include <cmath>
 #include <iomanip>
 #include <iostream>
+#include <memory>
+#include <optional>
+#include <type_traits>
+#include <variant>
 
 namespace kagen {
 #ifdef KAGEN_ENABLE_PEAK_RSS
@@ -32,48 +36,20 @@ long PeakRSSKiB() {
 } // namespace
 #endif
 
-void GenerateInMemoryToDisk(PGeneratorConfig config, MPI_Comm comm) {
-    PEID size, rank;
-    MPI_Comm_size(comm, &size);
-    MPI_Comm_rank(comm, &rank);
+namespace {
+template <typename Instance>
+constexpr bool kIsHypergraph = std::is_same_v<Instance, Hypergraph>;
 
-    const auto io_comm = config.generator == GeneratorType::FILE ? std::optional{comm} : std::nullopt;
-    WithCollectiveIO(io_comm, [&] { ValidateIOConfiguration(config, rank, size); });
+template <typename Instance>
+constexpr const char* kInstanceName = kIsHypergraph<Instance> ? "hypergraph" : "graph";
 
-    const GraphRepresentation representation =
-        config.is_hypergraph ? GraphRepresentation::CSR : GraphRepresentation::EDGE_LIST;
+//! A generator with normalized parameters, ready to generate.
+struct PreparedGenerator {
+    PGeneratorConfig           config;
+    std::unique_ptr<Generator> generator;
+};
 
-    auto instance = GenerateInMemory(config, representation, comm);
-
-    const auto t_start_io = MPI_Wtime();
-
-    const std::string base_filename = config.output_graph.filename;
-    for (const FileFormat& format: config.output_graph.formats) {
-        const auto& factory = GetGraphFormatFactory(format);
-
-        const std::string filename   = (config.output_graph.extension && !factory->DefaultExtensions().empty())
-                                           ? base_filename + "." + factory->DefaultExtensions().front()
-                                           : base_filename;
-        config.output_graph.filename = filename;
-
-        const auto info = std::visit([&](const auto& result) { return GraphInfo(result, comm); }, instance);
-        auto writer = factory->CreateWriterForInstance(config.output_graph, instance, info, rank, size);
-        if (writer != nullptr) {
-            WriteGraph(*writer.get(), config.output_graph, rank == ROOT && !config.quiet, comm);
-        }
-    }
-
-    const auto t_end_io = MPI_Wtime();
-
-    if (!config.quiet && rank == ROOT) {
-        std::cout << "IO took " << std::fixed << std::setprecision(3) << t_end_io - t_start_io << " seconds"
-                  << std::endl;
-    }
-}
-
-GeneratedInstance GenerateInMemory(
-    const PGeneratorConfig& config_template, GraphRepresentation representation, MPI_Comm comm,
-    const std::optional<InstanceKind> expected_kind) {
+PreparedGenerator PrepareGenerator(const PGeneratorConfig& config_template, MPI_Comm comm) {
     PEID rank, size;
     MPI_Comm_rank(comm, &rank);
     MPI_Comm_size(comm, &size);
@@ -101,14 +77,77 @@ GeneratedInstance GenerateInMemory(
     }
 
     auto generator = factory->CreateCollectively(config, rank, size, comm);
-    const bool is_hypergraph = generator->IsHypergraph();
-    const auto kind = is_hypergraph ? InstanceKind::HYPERGRAPH : InstanceKind::GRAPH;
-    if (expected_kind && *expected_kind != kind) {
-        throw ConfigurationError(
-            is_hypergraph ? "options request a hypergraph; expected a graph"
-                          : "options request a graph; expected a hypergraph");
+    return {std::move(config), std::move(generator)};
+}
+
+bool Validate(Graph& graph, const PGeneratorConfig& config, MPI_Comm comm) {
+    return ValidateGraph(graph, config.self_loops, config.directed, false, comm);
+}
+
+bool Validate(const Hypergraph& hypergraph, const PGeneratorConfig& config, MPI_Comm comm) {
+    // Distinct geometric centers may legitimately induce identical pin sets.
+    const bool allow_multi_edges = config.allow_duplicates || config.generator == GeneratorType::HRGG_2D
+                                   || config.generator == GeneratorType::H_RHG;
+    return ValidateHypergraph(hypergraph, allow_multi_edges, comm);
+}
+
+void PrintStatistics(
+    Graph& graph, const GraphRepresentation representation, const StatisticsLevel level, const bool root,
+    MPI_Comm comm) {
+    if (representation == GraphRepresentation::EDGE_LIST) {
+        if (level >= StatisticsLevel::BASIC) {
+            PrintBasicStatistics(graph.edges, graph.vertex_range, root, comm);
+        }
+        if (level >= StatisticsLevel::ADVANCED) {
+            PrintAdvancedStatistics(graph.edges, graph.vertex_range, root, comm);
+        }
+    } else { // CSR
+        if (level >= StatisticsLevel::BASIC) {
+            PrintBasicStatistics(graph.xadj, graph.adjncy, graph.vertex_range, root, comm);
+        }
+        if (level >= StatisticsLevel::ADVANCED) {
+            PrintAdvancedStatistics(graph.xadj, graph.adjncy, graph.vertex_range, root, comm);
+        }
     }
-    if (is_hypergraph) {
+}
+
+void PrintStatistics(
+    const Hypergraph& hypergraph, GraphRepresentation, const StatisticsLevel level, const bool root, MPI_Comm comm) {
+    if (level >= StatisticsLevel::BASIC) {
+        PrintBasicHypergraphStatistics(hypergraph, root, comm);
+    }
+    if (level >= StatisticsLevel::ADVANCED) {
+        PrintAdvancedHypergraphStatistics(hypergraph, root, comm);
+    }
+}
+
+std::unique_ptr<GraphWriter> CreateWriter(
+    const FileFormatFactory& factory, const OutputGraphConfig& config, Graph& graph, GraphInfo info, PEID rank,
+    PEID size) {
+    return factory.CreateWriter(config, graph, info, rank, size);
+}
+
+std::unique_ptr<GraphWriter> CreateWriter(
+    const FileFormatFactory& factory, const OutputGraphConfig& config, Hypergraph& hypergraph, GraphInfo info,
+    PEID rank, PEID size) {
+    return factory.CreateHypergraphWriter(config, hypergraph, info, rank, size);
+}
+
+//! Runs the generation pipeline that graphs and hypergraphs share; only taking the result, validation and statistics
+//! depend on the instance type. The caller must have checked that the generator produces `Instance`.
+template <typename Instance>
+Instance RunGenerator(PreparedGenerator prepared, GraphRepresentation representation, MPI_Comm comm) {
+    PEID rank, size;
+    MPI_Comm_rank(comm, &rank);
+    MPI_Comm_size(comm, &size);
+
+    const auto& config    = prepared.config;
+    auto&       generator = prepared.generator;
+
+    const bool output_error = rank == ROOT;
+    const bool output_info  = rank == ROOT && !config.quiet;
+
+    if constexpr (kIsHypergraph<Instance>) {
         if (config.permute) {
             throw ConfigurationError("Vertex permutation is not implemented for hypergraphs yet");
         }
@@ -172,7 +211,7 @@ GeneratedInstance GenerateInMemory(
         generator->PermuteVertices(config, comm);
     }
 
-    auto instance = generator->TakeInstance();
+    Instance instance = std::get<Instance>(generator->TakeInstance());
 
 #ifdef KAGEN_ENABLE_PEAK_RSS
     long max_peak_rss_kib = 0;
@@ -186,18 +225,14 @@ GeneratedInstance GenerateInMemory(
     // Validation
     if (config.validate_simple_graph) {
         if (output_info) {
-            std::cout << "Validating " << (is_hypergraph ? "hypergraph" : "graph") << " ... " << std::flush;
+            std::cout << "Validating " << kInstanceName<Instance> << " ... " << std::flush;
         }
 
-        // Distinct geometric centers may legitimately induce identical pin sets.
-        const bool allow_multi_edges = config.allow_duplicates || config.generator == GeneratorType::HRGG_2D
-                                       || config.generator == GeneratorType::H_RHG;
-        bool success = is_hypergraph ? ValidateHypergraph(std::get<Hypergraph>(instance), allow_multi_edges, comm)
-                                     : ValidateGraph(std::get<Graph>(instance), config.self_loops, config.directed, false, comm);
+        bool success = Validate(instance, config, comm);
         MPI_Allreduce(MPI_IN_PLACE, &success, 1, MPI_C_BOOL, MPI_LAND, comm);
         if (!success) {
             if (output_error) {
-                std::cerr << "Error: " << (is_hypergraph ? "hypergraph" : "graph") << " validation failed\n";
+                std::cerr << "Error: " << kInstanceName<Instance> << " validation failed\n";
             }
             MPI_Abort(comm, 1);
         } else if (output_info) {
@@ -218,31 +253,8 @@ GeneratedInstance GenerateInMemory(
             std::cout << "-------------------------------------------------------------------------------" << '\n';
         }
 
-        if (is_hypergraph) {
-            const auto& hypergraph = std::get<Hypergraph>(instance);
-            if (config.statistics_level >= StatisticsLevel::BASIC) {
-                PrintBasicHypergraphStatistics(hypergraph, rank == ROOT, comm);
-            }
-            if (config.statistics_level >= StatisticsLevel::ADVANCED) {
-                PrintAdvancedHypergraphStatistics(hypergraph, rank == ROOT, comm);
-            }
-        } else if (representation == GraphRepresentation::EDGE_LIST) {
-            auto& graph = std::get<Graph>(instance);
-            if (config.statistics_level >= StatisticsLevel::BASIC) {
-                PrintBasicStatistics(graph.edges, graph.vertex_range, rank == ROOT, comm);
-            }
-            if (config.statistics_level >= StatisticsLevel::ADVANCED) {
-                PrintAdvancedStatistics(graph.edges, graph.vertex_range, rank == ROOT, comm);
-            }
-        } else { // CSR
-            auto& graph = std::get<Graph>(instance);
-            if (config.statistics_level >= StatisticsLevel::BASIC) {
-                PrintBasicStatistics(graph.xadj, graph.adjncy, graph.vertex_range, rank == ROOT, comm);
-            }
-            if (config.statistics_level >= StatisticsLevel::ADVANCED) {
-                PrintAdvancedStatistics(graph.xadj, graph.adjncy, graph.vertex_range, rank == ROOT, comm);
-            }
-        }
+        PrintStatistics(instance, representation, config.statistics_level, rank == ROOT, comm);
+
         if (output_info && config.statistics_level != StatisticsLevel::NONE) {
             std::cout << "-------------------------------------------------------------------------------" << '\n';
         }
@@ -250,4 +262,70 @@ GeneratedInstance GenerateInMemory(
 
     return instance;
 }
+
+template <typename Instance>
+void WriteToDisk(Instance& instance, PGeneratorConfig config, MPI_Comm comm) {
+    PEID size, rank;
+    MPI_Comm_size(comm, &size);
+    MPI_Comm_rank(comm, &rank);
+
+    const auto t_start_io = MPI_Wtime();
+
+    const std::string base_filename = config.output_graph.filename;
+    for (const FileFormat& format: config.output_graph.formats) {
+        const auto& factory = GetGraphFormatFactory(format);
+
+        const std::string filename   = (config.output_graph.extension && !factory->DefaultExtensions().empty())
+                                           ? base_filename + "." + factory->DefaultExtensions().front()
+                                           : base_filename;
+        config.output_graph.filename = filename;
+
+        const auto info   = GraphInfo(instance, comm);
+        auto       writer = CreateWriter(*factory, config.output_graph, instance, info, rank, size);
+        if (writer != nullptr) {
+            WriteGraph(*writer.get(), config.output_graph, rank == ROOT && !config.quiet, comm);
+        }
+    }
+
+    const auto t_end_io = MPI_Wtime();
+
+    if (!config.quiet && rank == ROOT) {
+        std::cout << "IO took " << std::fixed << std::setprecision(3) << t_end_io - t_start_io << " seconds"
+                  << std::endl;
+    }
+}
+} // namespace
+
+void GenerateInMemoryToDisk(PGeneratorConfig config, MPI_Comm comm) {
+    PEID size, rank;
+    MPI_Comm_size(comm, &size);
+    MPI_Comm_rank(comm, &rank);
+
+    const auto io_comm = config.generator == GeneratorType::FILE ? std::optional{comm} : std::nullopt;
+    WithCollectiveIO(io_comm, [&] { ValidateIOConfiguration(config, rank, size); });
+
+    // The generator decides the instance kind, e.g., after probing an input file.
+    auto prepared = PrepareGenerator(config, comm);
+    if (prepared.generator->IsHypergraph()) {
+        auto hypergraph = RunGenerator<Hypergraph>(std::move(prepared), GraphRepresentation::CSR, comm);
+        WriteToDisk(hypergraph, std::move(config), comm);
+    } else {
+        auto graph = RunGenerator<Graph>(std::move(prepared), GraphRepresentation::EDGE_LIST, comm);
+        WriteToDisk(graph, std::move(config), comm);
+    }
+}
+
+template <typename Instance>
+Instance GenerateInMemory(const PGeneratorConfig& config, const GraphRepresentation representation, MPI_Comm comm) {
+    auto prepared = PrepareGenerator(config, comm);
+    if (prepared.generator->IsHypergraph() != kIsHypergraph<Instance>) {
+        throw ConfigurationError(
+            kIsHypergraph<Instance> ? "options request a graph; expected a hypergraph"
+                                    : "options request a hypergraph; expected a graph");
+    }
+    return RunGenerator<Instance>(std::move(prepared), representation, comm);
+}
+
+template Graph      GenerateInMemory<Graph>(const PGeneratorConfig&, GraphRepresentation, MPI_Comm);
+template Hypergraph GenerateInMemory<Hypergraph>(const PGeneratorConfig&, GraphRepresentation, MPI_Comm);
 } // namespace kagen

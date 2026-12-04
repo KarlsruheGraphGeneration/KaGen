@@ -11,7 +11,6 @@
     #include <unordered_map>
     #include <unordered_set>
     #include <utility>
-    #include <variant>
     #include <vector>
 #endif
 
@@ -347,8 +346,6 @@ struct Hypergraph {
     }
 };
 
-using GeneratedInstance = std::variant<Graph, Hypergraph>;
-
 class KaGen {
 public:
     KaGen(MPI_Comm comm);
@@ -498,14 +495,20 @@ public:
      * `validate` enables collective structural validation and model-specific duplicate checks.
      * The following example generates a RGG2D graph with 100 nodes and 200 edges: `rgg2d;n=100;m=200`.
      *
+     * Hypergraph generators are rejected with a ConfigurationError; use GenerateHypergraphFromOptionString() for those.
+     *
      * @type options Options string with key=value pairs.
      * @return The generated graph.
      */
-    GeneratedInstance GenerateFromOptionString(const std::string& options);
+    Graph GenerateFromOptionString(const std::string& options);
 
-    //! Generate an ordinary graph, or report a configuration error for hypergraph options.
-    Graph GenerateGraphFromOptionString(const std::string& options);
-    //! Generate a native hypergraph, or report a configuration error for graph options.
+    /*!
+     * Generate a hypergraph from an options string; see GenerateFromOptionString() for the format.
+     * Graph generators are rejected with a ConfigurationError.
+     *
+     * @type options Options string with key=value pairs.
+     * @return The generated hypergraph.
+     */
     Hypergraph GenerateHypergraphFromOptionString(const std::string& options);
 
     Graph GenerateDirectedGNM(SInt n, SInt m, bool self_loops = false);

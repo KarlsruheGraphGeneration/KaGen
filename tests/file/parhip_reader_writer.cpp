@@ -137,7 +137,7 @@ TEST_P(ParhipReadWriteTestFixture, default_write_read_in_parhip_format) {
 
     // read graph
     const auto read_graph =
-        generator.GenerateGraphFromOptionString("type=file;filename=" + config.filename + ";edgeweights_generator=default");
+        generator.GenerateFromOptionString("type=file;filename=" + config.filename + ";edgeweights_generator=default");
 
     const auto total_generated_graph = kagen::testing::GatherGraph(generated_graph);
     const auto total_read_graph      = kagen::testing::GatherGraph(read_graph);
@@ -179,7 +179,7 @@ TEST_P(ParhipReadWriteTestFixture, write_from_csr_read_in_parhip_format) {
 
     // read graph
     const auto read_graph =
-        generator.GenerateGraphFromOptionString("type=file;filename=" + config.filename + ";edgeweights_generator=default");
+        generator.GenerateFromOptionString("type=file;filename=" + config.filename + ";edgeweights_generator=default");
 
     const auto total_generated_graph = kagen::testing::GatherGraph(generated_graph);
     const auto total_read_graph      = kagen::testing::GatherGraph(read_graph);
@@ -254,7 +254,7 @@ TEST_P(ParhipVertexIDWidthTestFixture, read_graph_with_32bit_and_64bit_vertex_id
 
     // read both graphs back with the same distribution
     auto read = [&](const std::string& filename) {
-        return generator.GenerateGraphFromOptionString(
+        return generator.GenerateFromOptionString(
             "type=file;filename=" + filename + ";distribution=" + distribution + ";edgeweights_generator=default");
     };
     const auto read_graph_32bit = read(filename_32bit);
@@ -311,7 +311,7 @@ TEST_P(ParhipReadWriteTestFixture, write_from_csr_read_in_parhip_format_32bit_ed
     // read graph
     generator.UseCSRRepresentation();
     const auto read_graph =
-        generator.GenerateGraphFromOptionString("type=file;filename=" + config.filename + ";edgeweights_generator=default");
+        generator.GenerateFromOptionString("type=file;filename=" + config.filename + ";edgeweights_generator=default");
     const auto total_generated_graph = kagen::testing::GatherGraph(generated_graph);
     const auto total_read_graph      = kagen::testing::GatherGraph(read_graph);
     EXPECT_THAT(total_read_graph, EqualAdjacenyStructure(total_generated_graph));

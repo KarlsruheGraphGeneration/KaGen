@@ -239,11 +239,9 @@ target_link_libraries(<your-target> PUBLIC KaGen::KaGen)
 Examples on how to use the C and C++ interfaces are available in the `examples/` directory.
 The examples given below only show the C++ interface.
 
-Pass an option string to `KaGen::GenerateGraphFromOptionString()` or
-`KaGen::GenerateHypergraphFromOptionString()` when the caller knows which kind it needs.
-`KaGen::GenerateFromOptionString()` returns a `std::variant<Graph, Hypergraph>` for callers
-that accept either kind. Existing graph-only option-string calls can migrate by renaming
-the call to `GenerateGraphFromOptionString()`.
+Pass an option string to `KaGen::GenerateFromOptionString()` to generate a graph, or to
+`KaGen::GenerateHypergraphFromOptionString()` to generate a hypergraph.
+Each throws a `kagen::ConfigurationError` if the option string selects a generator of the other kind.
 
 Graph-only library functions return a `kagen::Graph`; hypergraph-only functions return a
 `kagen::Hypergraph` with native incidence, including compact pin ranges.
@@ -562,7 +560,7 @@ mpirun -n <nproc> ./KaGen image
 ```c++
 KaGen gen(MPI_COMM_WORLD);
 
-Graph graph = gen.GenerateGraphFromOptionString("image;filename=<...>;...");
+Graph graph = gen.GenerateFromOptionString("image;filename=<...>;...");
 ```
 
 --- 
@@ -584,7 +582,7 @@ mpirun -n <nproc> ./KaGen file
 ```c++
 KaGen gen(MPI_COMM_WORLD);
 
-Graph graph = gen.GenerateGraphFromOptionString("file;filename=<...>;input_format=<...>;distribution=<...>");
+Graph graph = gen.GenerateFromOptionString("file;filename=<...>;input_format=<...>;distribution=<...>");
 ```
 
 ---
