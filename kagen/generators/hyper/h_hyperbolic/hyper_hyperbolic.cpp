@@ -522,7 +522,8 @@ Hyper_Hyperbolic<Double>::SampleVertex(Double min_phi, Double max_phi, Double mi
         .sin_phi = sin_phi,
         .x       = pdm_radius * sin_phi,
         .y       = pdm_radius * cos_phi,
-        .gamma   = cosh_r,
+        // Poincare conformal factor 1 / (1 - |x|^2); PGGeometry::HyperbolicDistance relies on it.
+        .gamma   = inv_len,
     };
 }
 template <typename Double>
