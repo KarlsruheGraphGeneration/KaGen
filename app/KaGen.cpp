@@ -396,6 +396,11 @@ This is mostly useful for experimental graph generators or when using KaGen to l
         cmd->add_option("-a", config.rmat_a, "Probability for block a");
         cmd->add_option("-b", config.rmat_b, "Probability for block b");
         cmd->add_option("-c", config.rmat_c, "Probability for block c");
+        cmd->add_flag(
+            "--scramble-ids", config.scramble_ids,
+            "Scramble the vertex IDs with the Graph500 reference generator's pseudo-random bijection. Without it, "
+            "the high-degree vertices are the IDs with few 1-bits (0, powers of two), so contiguous vertex ranges "
+            "per PE are unbalanced.");
         cmd->add_option("--redistribution", config.redistribution)
             ->transform(CLI::CheckedTransformer(GetGraphRedistributionMap()).description(""))
             ->description(R"(How to distribute the generated graph across PEs:

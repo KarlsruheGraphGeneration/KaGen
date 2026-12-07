@@ -49,20 +49,36 @@ RMAT::RMAT(const PGeneratorConfig& config, const PEID rank, const PEID size)
     num_edges_                 = edges_per_pe + ((SInt)rank < remaining_edges);
 }
 
-void RMAT::GenerateEdgeList() {
+namespace {
+template <bool kScrambleIDs, typename PushEdge>
+void GenerateRMATEdges(const PGeneratorConfig& config, const PEID rank, const SInt num_edges, PushEdge&& push_edge) {
     using RNG  = rmat::generators::select_t;
-    using RMAT = rmat::rmat<false>;
+    using RMAT = rmat::rmat<kScrambleIDs>;
 
-    const SInt seed  = rank_ + config_.seed;
-    const SInt log_n = std::log2(config_.n);
+    const SInt seed  = rank + config.seed;
+    const SInt log_n = std::log2(config.n);
     const SInt depth = std::min<SInt>(9, log_n);
 
-    RNG  gen(seed);
-    RNG  gen_scramble(seed + 1000);
-    RMAT r(gen_scramble, log_n, config_.rmat_a, config_.rmat_b, config_.rmat_c);
+    RNG gen(seed);
+    // The scrambling permutation must be the same on all PEs (as in the Kronecker generator), so its seed does not
+    // depend on the rank
+    RNG  gen_scramble(config.seed + 1000);
+    RMAT r(gen_scramble, log_n, config.rmat_a, config.rmat_b, config.rmat_c);
     r.init(depth);
 
     // Generate local edges
-    r.get_edges([&](const RMAT::node u, const RMAT::node v) { PushLocalEdge(u, v); }, num_edges_, gen);
+    r.get_edges([&](const typename RMAT::node u, const typename RMAT::node v) { push_edge(u, v); }, num_edges, gen);
+}
+} // namespace
+
+void RMAT::GenerateEdgeList() {
+    auto push_edge = [&](const SInt u, const SInt v) {
+        PushLocalEdge(u, v);
+    };
+    if (config_.scramble_ids) {
+        GenerateRMATEdges<true>(config_, rank_, num_edges_, push_edge);
+    } else {
+        GenerateRMATEdges<false>(config_, rank_, num_edges_, push_edge);
+    }
 }
 } // namespace kagen
