@@ -28,7 +28,7 @@ static Graph GenerateRMATWithDistribution(const std::string& distribution, SInt 
     kagen::KaGen generator(MPI_COMM_WORLD);
     generator.UseEdgeListRepresentation();
     std::string options = "rmat;n=" + std::to_string(n) + ";m=" + std::to_string(m) + ";seed=" + std::to_string(seed)
-                          + ";distribution=" + distribution;
+                          + ";redistribution=" + distribution;
     return generator.GenerateFromOptionString(options);
 }
 
