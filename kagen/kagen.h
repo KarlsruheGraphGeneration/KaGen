@@ -513,6 +513,7 @@ public:
      * - rmat_a=<HPFloat>     -- RMat probability for block A (RMAT)
      * - rmat_b=<HPFloat>     -- RMat probability for block B (RMAT)
      * - rmat_c=<HPFloat>     -- RMat probability for block C (RMAT)
+     * - scramble_ids[=0|1]   -- scramble vertex IDs as the Graph500 reference generator does (RMAT)
      * - periodic[=0|1]       -- periodic boundary condition (various generators)
      * - coordinates          -- generate coordinates (only for geometric graph generators)
      *
