@@ -692,6 +692,11 @@ void HyperGNP::PrepareSampledExactPlan(HGNPSizePlan& entry, const double probabi
                 LocalCountSeed(k, entry.partition_id));
             return;
         }
+
+        // Fits an SInt: the same native binomial draw as exact mode.
+        entry.range.local_m =
+            SampleExactEdgeCountNative(hybrid_population.value, probability, LocalCountSeed(k, entry.partition_id));
+        return;
     }
 
     CountInt local_population;
@@ -736,6 +741,7 @@ void HyperGNP::PrepareUnderflowExactPlan(HGNPSizePlan& entry, const double expec
         return;
     }
 
+    long double population = 0.0L;
     if (config_.hybrid_counts) {
         const HybridCount hybrid_population = HybridMinRangeMass(min_begin, min_end, config_.n, k);
         if (!hybrid_population.exact) {
@@ -746,15 +752,15 @@ void HyperGNP::PrepareUnderflowExactPlan(HGNPSizePlan& entry, const double expec
                 lambda > 0.0 ? rng_.GeneratePoisson(LocalCountSeed(k, entry.partition_id), lambda) : 0;
             return;
         }
+        // Fits an SInt, so it converts to long double exactly, as the exact count does.
+        population = static_cast<long double>(hybrid_population.value);
+    } else {
+        population = MinRangeMassExact(min_begin, min_end, config_.n, k).template convert_to<long double>();
     }
 
-    const CountInt local_population = MinRangeMassExact(min_begin, min_end, config_.n, k);
-
-    if (local_population == 0) {
+    if (population == 0.0L) {
         return;
     }
-
-    const long double population = local_population.template convert_to<long double>();
 
     if (!std::isfinite(population) || population <= 0.0L) {
         throw ConfigurationError("HGNP local population cannot be represented as long double");

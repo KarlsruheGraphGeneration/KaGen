@@ -12,6 +12,7 @@
 
 
 #include <algorithm>
+#include <bit>
 #include <cassert>
 #include <cmath>
 #include <cstdint>
@@ -472,13 +473,17 @@ CountInt MinRangeMassExact(SInt begin, SInt end, SInt n, SInt k);
 /*
  * Hybrid counts (PGeneratorConfig::hybrid_counts).
  *
- * A count of possible hyperedges is kept exact (CountInt) while it is below
- * 2^126, which covers every case in which exactness changes a sampling
- * decision. Larger counts are represented only by their natural logarithm,
- * computed without cancellation, because above 2^64 they feed nothing but
- * probabilities and Poisson means.
+ * Hybrid mode never uses arbitrary-precision arithmetic. A count of possible
+ * hyperedges is kept exact as an SInt while it fits one (at most 2^64 - 1),
+ * computed with 128-bit intermediates. Every edge count is an SInt, so this
+ * covers every case in which exactness changes a sampling decision: larger
+ * populations exceed every feasible draw and feed nothing but probabilities
+ * and Poisson means. They are represented only by their natural logarithm,
+ * computed without cancellation.
  */
-constexpr long double kHybridExactLogLimit = 126.0L * 0.693147180559945309417232121458176568L;
+
+//! C(n, k) if it fits an SInt, computed exactly with 128-bit intermediates; std::nullopt otherwise.
+std::optional<SInt> BinomialIfFitsSInt(SInt n, SInt k);
 
 //! log C(n, k) as a sum of min(k, n - k) terms; relative error about k * 1e-19.
 long double LogBinomialAccurate(SInt n, SInt k);
@@ -488,11 +493,11 @@ long double LogBinomialDifferenceAccurate(SInt a, SInt b, SInt q);
 
 struct HybridCount {
     bool        exact = true;
-    CountInt    value = 0;                                             // valid if exact
+    SInt        value = 0;                                             // valid if exact
     long double log   = -std::numeric_limits<long double>::infinity(); // valid if !exact
 };
 
-//! C(a, q) - C(b, q), where C(b, q) counts as zero for b < q.
+//! C(a, q) - C(b, q), where C(b, q) counts as zero for b < q. Exact iff C(a, q) fits an SInt.
 HybridCount HybridBinomialDifference(SInt a, SInt b, SInt q);
 
 //! C(n, k) as a hybrid count.
@@ -1164,6 +1169,15 @@ HypergeometricSupport(const CountInt& population, const CountInt& successes, con
     };
 }
 
+//! Native counterpart for populations that fit an SInt (hybrid counts).
+inline std::pair<SInt, SInt> HypergeometricSupport(const SInt population, const SInt successes, const SInt draws) {
+    const SInt failures = population - successes;
+    return {
+        draws > failures ? draws - failures : 0,
+        std::min(draws, successes),
+    };
+}
+
 /*
  * Deterministic pseudorandom 64-bit word.
  *
@@ -1372,6 +1386,39 @@ inline double CountIntRatioToDouble(const CountInt& numerator, const CountInt& d
     const CountInt scaled = numerator << shift;
 
     std::uint64_t quotient = (scaled / denominator).convert_to<std::uint64_t>();
+    if (scaled % denominator != 0) {
+        quotient |= 1U;
+    }
+
+    return std::ldexp(static_cast<double>(quotient), -static_cast<int>(shift));
+}
+
+/*
+ * Native counterpart for counts that fit an SInt (hybrid counts), with the
+ * same rounding. The scaled numerator stays below 2^(msb(denominator) + 64)
+ * <= 2^128, so it fits a UInt128.
+ */
+inline double CountIntRatioToDouble(const SInt numerator, const SInt denominator) {
+    if (denominator == 0) {
+        throw ConfigurationError("CountIntRatioToDouble requires denominator > 0");
+    }
+
+    if (numerator == 0) {
+        return 0.0;
+    }
+
+    if (numerator >= denominator) {
+        return 1.0;
+    }
+
+    const auto msb64 = [](const SInt value) {
+        return static_cast<unsigned>(std::numeric_limits<SInt>::digits - 1 - std::countl_zero(value));
+    };
+    const unsigned shift = msb64(denominator) - msb64(numerator) + 63U;
+
+    const UInt128 scaled = static_cast<UInt128>(numerator) << shift;
+
+    std::uint64_t quotient = static_cast<std::uint64_t>(scaled / denominator);
     if (scaled % denominator != 0) {
         quotient |= 1U;
     }
@@ -2035,6 +2082,46 @@ SInt GenerateHugeBinomialCorrectedPoisson(
         population_ld, log_population, log_probability, rng, seed, error_context);
 }
 
+/*
+ * Native counterparts of GenerateBinomialHybrid for populations that fit an
+ * SInt (hybrid counts). They take the same paths as the CountInt versions:
+ * below 2^32 the native binomial sampler, above it the corrected Poisson
+ * sampler, which a long double feeds exactly (64 significand bits).
+ */
+template <typename RNG>
+SInt GenerateBinomialHybrid(
+    const SInt population, const long double log_population, const long double log_probability, RNG& rng,
+    const SInt seed, const char* error_context) {
+    if (population == 0 || log_probability == -std::numeric_limits<long double>::infinity()) {
+        return 0;
+    }
+
+    if (!(log_probability <= 0.0L)) {
+        throw ConfigurationError(std::string(error_context) + " binomial probability exceeds one");
+    }
+
+    if (population <= std::numeric_limits<std::uint32_t>::max()) {
+        const double probability = static_cast<double>(std::exp(log_probability));
+        return probability <= 0.0 ? 0 : rng.GenerateBinomial(seed, population, probability);
+    }
+
+    if (log_probability == 0.0L) {
+        return population;
+    }
+
+    return GenerateBinomialCorrectedPoissonFromLog(
+        static_cast<long double>(population), log_population, log_probability, rng, seed, error_context);
+}
+
+template <typename RNG>
+SInt GenerateBinomialHybrid(
+    const SInt population, const long double log_probability, RNG& rng, const SInt seed, const char* error_context) {
+    const long double log_population =
+        population > 0 ? std::log(static_cast<long double>(population)) : -std::numeric_limits<long double>::infinity();
+
+    return GenerateBinomialHybrid(population, log_population, log_probability, rng, seed, error_context);
+}
+
 inline std::pair<CountInt, CountInt> CorrectedHypergeometricAcceptanceRatio(
     const CountInt& population, const CountInt& successes, const SInt draws, const SInt value, const SInt mode,
     const ExactDyadicProbability& proposal_probability) {
@@ -2481,12 +2568,18 @@ struct FixedCountLocalRange {
 // Result of the zero-communication minimum-partition count allocation.
 // Each rank follows only its own root-to-leaf path in the deterministic
 // binary split tree. No global rank-count vector is materialized.
+enum class LocalDensity : std::uint8_t {
+    Sparse,
+    Dense,
+    ExceedsPopulation,
+};
+
 struct MinimumPartitionLocalCount {
-    SInt     local_m          = 0;
-    CountInt local_population = 0;
-    // False when hybrid counts left the population above 2^126; then it is not
-    // materialized and the density check passes trivially.
-    bool population_known = true;
+    SInt local_m = 0;
+    // Classified at the leaf against the exact local population. Hybrid counts
+    // above SInt leave the population unmaterialized; it then exceeds every
+    // possible draw, so the result is sparse.
+    LocalDensity density = LocalDensity::Sparse;
 };
 
 class ExactFixedCountHyperedgeGenerator {
@@ -2508,20 +2601,33 @@ public:
 private:
     MinimumPartitionLocalCount ComputeLocalCount(SInt hyperedge_size, SInt global_m);
 
+    // Count is CountInt in exact mode and SInt for hybrid counts that fit one.
+    template <typename Count>
+    MinimumPartitionLocalCount
+    ComputeLocalCountFromTotal(SInt hyperedge_size, SInt global_m, const Count& total_population);
+
+    template <typename Count>
     MinimumPartitionLocalCount ComputeLocalCountRecursive(
         SInt hyperedge_size, SInt rank_begin, SInt rank_end, SInt target_rank, SInt min_begin, SInt min_end,
-        const CountInt& population, SInt draws, SInt level);
-    // Hybrid counts: the same split for populations above 2^126, driven by
+        const Count& population, SInt draws, SInt level);
+    // Hybrid counts: the same split for populations above SInt, driven by
     // accurate logarithms; hands over to the exact recursion once a child fits.
     MinimumPartitionLocalCount ComputeLocalCountLogRecursive(
         SInt hyperedge_size, SInt rank_begin, SInt rank_end, SInt target_rank, SInt min_begin, SInt min_end, SInt draws,
         SInt level);
 
-    double SplitProbability(const CountInt& child_population, const CountInt& parent_population) const;
+    template <typename Count>
+    Count MinRangeMass(SInt begin, SInt end, SInt hyperedge_size) const;
+
+    template <typename Count>
+    double SplitProbability(const Count& child_population, const Count& parent_population) const;
 
     void ValidateDuplicateCheckingIsFeasible(SInt local_m) const;
 
-    void ValidateExactSparseDensity(SInt local_m, const CountInt& local_population) const;
+    template <typename Count>
+    static LocalDensity ClassifyLocalDensity(SInt local_m, const Count& local_population);
+
+    void ValidateExactSparseDensity(LocalDensity density) const;
 
     SInt EdgeSeed(SInt hyperedge_size) const;
 

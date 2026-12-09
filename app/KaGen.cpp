@@ -291,7 +291,7 @@ void SetupCommandLineArguments(CLI::App& app, PGeneratorConfig& config) {
                     config.approx        = false;
                     config.hybrid_counts = true;
                 },
-                "Use exact generation with exact counts below 2^126 and accurate logarithms above")
+                "Use exact generation with exact 64-bit counts and accurate logarithms above 2^64")
             ->excludes(approx);
         group->silent();
     };
@@ -684,7 +684,7 @@ For hypergraphs, checks incidence arrays, vertex IDs, duplicate pins and model-s
 
         mode_group->add_flag(
             "--hybrid", config.hybrid_counts,
-            "exact and paper modes: exact counts below 2^126, accurate logarithms above");
+            "exact and paper modes: exact 64-bit counts, accurate logarithms above 2^64");
 
         mode_group->silent();
 

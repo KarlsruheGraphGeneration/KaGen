@@ -9,6 +9,8 @@
 #include <cmath>
 #include <cstddef>
 #include <limits>
+#include <optional>
+#include <type_traits>
 #include <vector>
 
 namespace kagen {
@@ -206,6 +208,27 @@ CountInt MinRangeMassExact(const SInt begin, const SInt end, const SInt n, const
     return a - b;
 }
 
+std::optional<SInt> BinomialIfFitsSInt(const SInt n, SInt k) {
+    if (k > n) {
+        return SInt{0};
+    }
+
+    k = std::min(k, n - k);
+
+    // After step i, result = C(n - k + i, i), which grows with i, so the first
+    // value above SInt means the final one is too. Each product
+    // C(n - k + i - 1, i - 1) * (n - k + i) stays below 2^64 * 2^64.
+    UInt128 result = 1;
+    for (SInt i = 1; i <= k; ++i) {
+        result = result * (n - k + i) / i;
+        if (result > std::numeric_limits<SInt>::max()) {
+            return std::nullopt;
+        }
+    }
+
+    return static_cast<SInt>(result);
+}
+
 long double LogBinomialAccurate(const SInt n, const SInt k) {
     if (k > n) {
         return -std::numeric_limits<long double>::infinity();
@@ -252,11 +275,10 @@ HybridCount HybridBinomialDifference(const SInt a, const SInt b, const SInt q) {
         return {};
     }
 
-    // C(a, q) bounds the difference: below the limit, compute it exactly as the exact modes do.
-    if (LogBinomialAccurate(a, q) < kHybridExactLogLimit) {
-        const CountInt upper = BinomialExact(a, q);
-        const CountInt lower = b >= q ? BinomialExact(b, q) : CountInt(0);
-        return {.exact = true, .value = upper - lower};
+    // C(a, q) bounds the difference, and C(b, q) <= C(a, q): if the larger fits, both do.
+    if (const std::optional<SInt> upper = BinomialIfFitsSInt(a, q)) {
+        const SInt lower = b >= q ? *BinomialIfFitsSInt(b, q) : 0;
+        return {.exact = true, .value = *upper - lower};
     }
 
     return {.exact = false, .log = LogBinomialDifferenceAccurate(a, b, q)};
@@ -267,8 +289,8 @@ HybridCount HybridBinomial(const SInt n, const SInt k) {
         return {};
     }
 
-    if (LogBinomialAccurate(n, k) < kHybridExactLogLimit) {
-        return {.exact = true, .value = BinomialExact(n, k)};
+    if (const std::optional<SInt> value = BinomialIfFitsSInt(n, k)) {
+        return {.exact = true, .value = *value};
     }
 
     return {.exact = false, .log = LogBinomialAccurate(n, k)};
@@ -552,9 +574,26 @@ SInt ExactFixedCountHyperedgeGenerator::RankSplitSeed(
         + static_cast<unsigned long long>(level));
 }
 
+template <typename Count>
+Count ExactFixedCountHyperedgeGenerator::MinRangeMass(
+    const SInt begin, const SInt end, const SInt hyperedge_size) const {
+    if constexpr (std::is_same_v<Count, CountInt>) {
+        return MinRangeMassExact(begin, end, config_.n, hyperedge_size);
+    } else {
+        // Only reached below a parent whose C(n - parent_begin, k) fits an SInt;
+        // begin >= parent_begin, so this range's bound fits as well.
+        const HybridCount mass = HybridMinRangeMass(begin, end, config_.n, hyperedge_size);
+        if (!mass.exact) {
+            throw ConfigurationError("Hybrid minimum-range population unexpectedly exceeds SInt");
+        }
+        return mass.value;
+    }
+}
+
+template <typename Count>
 double ExactFixedCountHyperedgeGenerator::SplitProbability(
-    const CountInt& child_population, const CountInt& parent_population) const {
-    if (child_population <= 0) {
+    const Count& child_population, const Count& parent_population) const {
+    if (child_population == 0) {
         return 0.0;
     }
     if (child_population >= parent_population) {
@@ -573,24 +612,30 @@ ExactFixedCountHyperedgeGenerator::ComputeLocalCount(const SInt hyperedge_size, 
     if (config_.hybrid_counts) {
         const HybridCount total = HybridBinomial(config_.n, hyperedge_size);
 
-        if (!total.exact) {
-            // Above 2^126 the population exceeds every possible m, so the size check passes.
-            if (num_partitions_ <= 0) {
-                throw ConfigurationError(
-                    "Minimum-partition fixed-count generation requires at least one partition (chunk)");
-            }
-            if (num_partitions_ == 1) {
-                return {.local_m = global_m, .population_known = false};
-            }
-            const SInt num_minima = config_.n - hyperedge_size + 1;
-            return ComputeLocalCountLogRecursive(
-                hyperedge_size, 0, num_partitions_, partition_id_, 0, num_minima, global_m, 0);
+        if (total.exact) {
+            return ComputeLocalCountFromTotal(hyperedge_size, global_m, total.value);
         }
+
+        // Above SInt the population exceeds every possible m, so the size check passes.
+        if (num_partitions_ <= 0) {
+            throw ConfigurationError(
+                "Minimum-partition fixed-count generation requires at least one partition (chunk)");
+        }
+        if (num_partitions_ == 1) {
+            return {.local_m = global_m};
+        }
+        const SInt num_minima = config_.n - hyperedge_size + 1;
+        return ComputeLocalCountLogRecursive(
+            hyperedge_size, 0, num_partitions_, partition_id_, 0, num_minima, global_m, 0);
     }
 
-    const CountInt total_population = BinomialExact(config_.n, hyperedge_size);
+    return ComputeLocalCountFromTotal(hyperedge_size, global_m, BinomialExact(config_.n, hyperedge_size));
+}
 
-    if (CountInt(global_m) > total_population) {
+template <typename Count>
+MinimumPartitionLocalCount ExactFixedCountHyperedgeGenerator::ComputeLocalCountFromTotal(
+    const SInt hyperedge_size, const SInt global_m, const Count& total_population) {
+    if (Count(global_m) > total_population) {
         throw ConfigurationError("Fixed-count generation exceeds the hyperedge population");
     }
 
@@ -600,14 +645,11 @@ ExactFixedCountHyperedgeGenerator::ComputeLocalCount(const SInt hyperedge_size, 
 
     // A power-of-two partition count is not required: the recursive split uses the integer midpoint and exact
     // child populations, so any number of chunks k yields an exact split with ~1/k of the population per chunk.
-    // if ((num_partitions_ & (num_partitions_ - 1)) != 0) {
-    //     throw ConfigurationError("Minimum-partition fixed-count generation requires a power-of-two partition count");
-    // }
 
     if (num_partitions_ == 1) {
         return {
-            .local_m          = global_m,
-            .local_population = total_population,
+            .local_m = global_m,
+            .density = ClassifyLocalDensity(global_m, total_population),
         };
     }
 
@@ -617,25 +659,27 @@ ExactFixedCountHyperedgeGenerator::ComputeLocalCount(const SInt hyperedge_size, 
         hyperedge_size, 0, num_partitions_, partition_id_, 0, num_minima, total_population, global_m, 0);
 }
 
+template <typename Count>
 MinimumPartitionLocalCount ExactFixedCountHyperedgeGenerator::ComputeLocalCountRecursive(
     const SInt hyperedge_size, const SInt rank_begin, const SInt rank_end, const SInt target_rank, const SInt min_begin,
-    const SInt min_end, const CountInt& population, const SInt draws, const SInt level) {
+    const SInt min_end, const Count& population, const SInt draws, const SInt level) {
     if (rank_end - rank_begin == 1) {
         return {
-            .local_m          = draws,
-            .local_population = population,
+            .local_m = draws,
+            .density = ClassifyLocalDensity(draws, population),
         };
     }
 
     const SInt rank_mid = rank_begin + ((rank_end - rank_begin) / 2);
     const SInt min_mid  = FindMinBoundaryByMass(config_.n, hyperedge_size, rank_mid, num_partitions_);
 
-    const CountInt left_population  = MinRangeMassExact(min_begin, min_mid, config_.n, hyperedge_size);
-    const CountInt right_population = population - left_population;
+    const Count left_population = MinRangeMass<Count>(min_begin, min_mid, hyperedge_size);
 
-    if (left_population < 0 || right_population < 0) {
+    if (left_population > population) {
         throw ConfigurationError("Invalid minimum-partition population split");
     }
+
+    const Count right_population = population - left_population;
 
     SInt left_draws = 0;
 
@@ -661,7 +705,7 @@ MinimumPartitionLocalCount ExactFixedCountHyperedgeGenerator::ComputeLocalCountR
 
     const SInt right_draws = draws - left_draws;
 
-    if (CountInt(left_draws) > left_population || CountInt(right_draws) > right_population) {
+    if (Count(left_draws) > left_population || Count(right_draws) > right_population) {
         throw ConfigurationError("Minimum-partition rank split exceeds child population");
     }
 
@@ -679,7 +723,7 @@ MinimumPartitionLocalCount ExactFixedCountHyperedgeGenerator::ComputeLocalCountL
     const SInt hyperedge_size, const SInt rank_begin, const SInt rank_end, const SInt target_rank, const SInt min_begin,
     const SInt min_end, const SInt draws, const SInt level) {
     if (rank_end - rank_begin == 1) {
-        return {.local_m = draws, .population_known = false};
+        return {.local_m = draws};
     }
 
     const SInt rank_mid = rank_begin + ((rank_end - rank_begin) / 2);
@@ -689,6 +733,13 @@ MinimumPartitionLocalCount ExactFixedCountHyperedgeGenerator::ComputeLocalCountL
         LogBinomialDifferenceAccurate(config_.n - min_begin, config_.n - min_mid, hyperedge_size);
     const long double log_right =
         LogBinomialDifferenceAccurate(config_.n - min_mid, config_.n - min_end, hyperedge_size);
+
+    // Exact child populations where their bound C(n - begin, k) fits an SInt.
+    // Otherwise the child is not materialized: it then holds at least
+    // C(n - begin - 1, k - 1) hyperedges, far above any draw in the sparse
+    // regime this generator supports.
+    const HybridCount left_population  = HybridMinRangeMass(min_begin, min_mid, config_.n, hyperedge_size);
+    const HybridCount right_population = HybridMinRangeMass(min_mid, min_end, config_.n, hyperedge_size);
 
     SInt left_draws = 0;
     if (draws != 0) {
@@ -701,51 +752,54 @@ MinimumPartitionLocalCount ExactFixedCountHyperedgeGenerator::ComputeLocalCountL
         left_draws                    = rng_.GenerateBinomial(seed, draws, probability);
 
         // Keep the draw feasible when a child is small (exact clamp, as in the exact recursion).
-        if (log_left < kHybridExactLogLimit) {
-            const CountInt left_population = MinRangeMassExact(min_begin, min_mid, config_.n, hyperedge_size);
-            if (CountInt(left_draws) > left_population) {
-                left_draws = left_population.convert_to<SInt>();
-            }
+        if (left_population.exact && left_draws > left_population.value) {
+            left_draws = left_population.value;
         }
-        if (log_right < kHybridExactLogLimit) {
-            const CountInt right_population = MinRangeMassExact(min_mid, min_end, config_.n, hyperedge_size);
-            if (CountInt(draws - left_draws) > right_population) {
-                left_draws = draws - right_population.convert_to<SInt>();
-            }
+        if (right_population.exact && draws - left_draws > right_population.value) {
+            left_draws = draws - right_population.value;
         }
     }
 
-    const bool        go_left   = target_rank < rank_mid;
-    const SInt        child_m   = go_left ? left_draws : draws - left_draws;
-    const SInt        child_lo  = go_left ? min_begin : min_mid;
-    const SInt        child_hi  = go_left ? min_mid : min_end;
-    const SInt        rank_lo   = go_left ? rank_begin : rank_mid;
-    const SInt        rank_hi   = go_left ? rank_mid : rank_end;
-    const long double child_log = go_left ? log_left : log_right;
+    const bool         go_left  = target_rank < rank_mid;
+    const SInt         child_m  = go_left ? left_draws : draws - left_draws;
+    const SInt         child_lo = go_left ? min_begin : min_mid;
+    const SInt         child_hi = go_left ? min_mid : min_end;
+    const SInt         rank_lo  = go_left ? rank_begin : rank_mid;
+    const SInt         rank_hi  = go_left ? rank_mid : rank_end;
+    const HybridCount& child    = go_left ? left_population : right_population;
 
-    if (child_log < kHybridExactLogLimit) {
-        const CountInt child_population = MinRangeMassExact(child_lo, child_hi, config_.n, hyperedge_size);
+    if (child.exact) {
         return ComputeLocalCountRecursive(
-            hyperedge_size, rank_lo, rank_hi, target_rank, child_lo, child_hi, child_population, child_m, level + 1);
+            hyperedge_size, rank_lo, rank_hi, target_rank, child_lo, child_hi, child.value, child_m, level + 1);
     }
 
     return ComputeLocalCountLogRecursive(
         hyperedge_size, rank_lo, rank_hi, target_rank, child_lo, child_hi, child_m, level + 1);
 }
 
-void ExactFixedCountHyperedgeGenerator::ValidateExactSparseDensity(
-    const SInt local_m, const CountInt& local_population) const {
-    if (CountInt(local_m) > local_population) {
+template <typename Count>
+LocalDensity
+ExactFixedCountHyperedgeGenerator::ClassifyLocalDensity(const SInt local_m, const Count& local_population) {
+    if (Count(local_m) > local_population) {
+        return LocalDensity::ExceedsPopulation;
+    }
+
+    // 4 m > N iff m > floor(N / 4), without forming 4 m.
+    if (Count(local_m) > local_population / 4) {
+        return LocalDensity::Dense;
+    }
+
+    return LocalDensity::Sparse;
+}
+
+void ExactFixedCountHyperedgeGenerator::ValidateExactSparseDensity(const LocalDensity density) const {
+    if (density == LocalDensity::ExceedsPopulation) {
         throw ConfigurationError(
             "Exact fixed-count local edge count exceeds "
             "the local hyperedge population");
     }
 
-    if (local_population == 0) {
-        return;
-    }
-
-    if (CountInt(local_m) * 4 > local_population) {
+    if (density == LocalDensity::Dense) {
         throw ConfigurationError(
             "Dense exact fixed-count hypergraph generation "
             "is not implemented");
@@ -783,9 +837,7 @@ ExactFixedCountHyperedgeGenerator::PrepareLocalRange(const SInt hyperedge_size, 
     const MinimumPartitionLocalCount local = ComputeLocalCount(hyperedge_size, global_m);
 
     ValidateDuplicateCheckingIsFeasible(local.local_m);
-    if (local.population_known) {
-        ValidateExactSparseDensity(local.local_m, local.local_population);
-    }
+    ValidateExactSparseDensity(local.density);
 
     return {
         .min_begin = min_begin,

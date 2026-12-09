@@ -10,6 +10,8 @@
 
 #include "hypergraph/utils.h"
 #include <cmath>
+#include <limits>
+#include <optional>
 #include <utility>
 #include <vector>
 
@@ -86,21 +88,67 @@ TEST(HybridCounts, LogRangeCountMatchesExactCount) {
     }
 }
 
-// Counts below 2^126 stay exact; above, only the logarithm is kept.
-TEST(HybridCounts, SwitchesToLogarithmsAbove126Bits) {
-    const HybridCount small = HybridBinomial(1000000, 6); // ~2^109
-    ASSERT_TRUE(small.exact);
-    EXPECT_EQ(small.value, BinomialExact(1000000, 6));
+// Counts that fit an SInt stay exact; above, only the logarithm is kept.
+TEST(HybridCounts, SwitchesToLogarithmsAboveSInt) {
+    const HybridCount below = HybridBinomial(67, 33); // ~1.42e19 < 2^64
+    ASSERT_TRUE(below.exact);
+    EXPECT_EQ(CountInt(below.value), BinomialExact(67, 33));
+
+    const HybridCount above = HybridBinomial(68, 34); // ~2.85e19 > 2^64
+    ASSERT_FALSE(above.exact);
+    EXPECT_NEAR(static_cast<double>(above.log), std::log(BinomialExact(68, 34).convert_to<double>()), 1e-13);
 
     const HybridCount large = HybridBinomial(1000000, 10); // ~2^177
     ASSERT_FALSE(large.exact);
     EXPECT_NEAR(static_cast<double>(large.log / std::log(2.0L)), 177.52, 0.01);
 }
 
-// Below the threshold every count is exact, so hybrid output equals exact output; above it, the log-space
+// The 128-bit binomial agrees with the arbitrary-precision one wherever it reports a value.
+TEST(HybridCounts, NativeBinomialMatchesExact) {
+    // n / 2 only for small n: BinomialExact takes min(k, n - k) arbitrary-precision steps.
+    for (const SInt n:
+         {SInt{0}, SInt{1}, SInt{10}, SInt{64}, SInt{67}, SInt{68}, SInt{1000}, SInt{1000000}, SInt{1} << 40}) {
+        for (const SInt k:
+             {SInt{0}, SInt{1}, SInt{2}, SInt{3}, SInt{5}, SInt{33}, SInt{34}, n <= 1000 ? n / 2 : SInt{0}, n}) {
+            const CountInt            exact  = BinomialExact(n, k);
+            const std::optional<SInt> native = BinomialIfFitsSInt(n, k);
+            if (exact <= CountInt(std::numeric_limits<SInt>::max())) {
+                ASSERT_TRUE(native.has_value()) << "n=" << n << " k=" << k;
+                EXPECT_EQ(CountInt(*native), exact) << "n=" << n << " k=" << k;
+            } else {
+                EXPECT_FALSE(native.has_value()) << "n=" << n << " k=" << k;
+            }
+        }
+    }
+}
+
+// The native ratio rounds exactly like the CountInt ratio, including at 64-bit magnitudes.
+TEST(HybridCounts, NativeRatioMatchesExact) {
+    const SInt                               max   = std::numeric_limits<SInt>::max();
+    const std::vector<std::pair<SInt, SInt>> pairs = {
+        {1, 3},
+        {2, 3},
+        {1, max},
+        {max - 1, max},
+        {max / 3, max},
+        {12345678901234567ULL, 98765432109876543ULL},
+        {(SInt{1} << 53) + 1, SInt{1} << 54},
+        {(SInt{1} << 63) + 12345, max},
+        {7, 1ULL << 63}};
+
+    for (const auto& [numerator, denominator]: pairs) {
+        EXPECT_EQ(
+            CountIntRatioToDouble(numerator, denominator),
+            CountIntRatioToDouble(CountInt(numerator), CountInt(denominator)))
+            << numerator << " / " << denominator;
+    }
+}
+
+// While counts fit an SInt they are exact, so hybrid output equals exact output; above, the log-space
 // probabilities differ from the exact ones by ~1e-18, which does not change the seeded draws here.
 TEST(HybridCounts, HGNMMatchesExactMode) {
     ExpectHybridMatchesExact<HyperGNMFactory>(HGNMConfig(1000, 4), 512);     // C(n, k) ~ 2^35
+    ExpectHybridMatchesExact<HyperGNMFactory>(HGNMConfig(1000000, 5), 512);  // C(n, k) ~ 2^93
     ExpectHybridMatchesExact<HyperGNMFactory>(HGNMConfig(1000000, 10), 512); // C(n, k) ~ 2^177
 }
 
@@ -123,8 +171,8 @@ TEST(HybridCounts, HGNPMatchesExactMode) {
 }
 
 TEST(HybridCounts, CIGAMMatchesExactAndPaperModes) {
-    ExpectHybridMatchesExact<HyperCIGAMFactory>(CIGAMConfig(CIGAMMode::EXACT, 128, 3), 0);  // all blocks below 2^126
-    ExpectHybridMatchesExact<HyperCIGAMFactory>(CIGAMConfig(CIGAMMode::EXACT, 512, 40), 0); // wide blocks above 2^126
+    ExpectHybridMatchesExact<HyperCIGAMFactory>(CIGAMConfig(CIGAMMode::EXACT, 128, 3), 0);  // all blocks fit an SInt
+    ExpectHybridMatchesExact<HyperCIGAMFactory>(CIGAMConfig(CIGAMMode::EXACT, 512, 40), 0); // wide blocks above SInt
 
     // Paper mode has no edge budget; its per-hyperedge probabilities only allow small blocks.
     PGeneratorConfig paper = CIGAMConfig(CIGAMMode::PAPER, 64, 3);
