@@ -224,6 +224,7 @@ std::ostream& printRMATData(std::ostream& out, const PGeneratorConfig& config) {
     out << "  Probabilities:                      " << std::setprecision(3) << std::fixed << config.rmat_a << " / "
         << config.rmat_b << " / " << config.rmat_c << " / " << 1.0 - config.rmat_a - config.rmat_b - config.rmat_c
         << "\n";
+    out << "  Scramble vertex IDs:                " << (config.scramble_ids ? "yes" : "no") << "\n";
     out << "  Self loops:                         " << (config.self_loops ? "yes" : "no") << "\n";
     out << "  Graph type:                         " << (config.directed ? "directed" : "undirected") << "\n";
     return out;
@@ -530,6 +531,7 @@ PGeneratorConfig CreateConfigFromString(const std::string& options_str, PGenerat
     config.permute     = get_bool_or_default("permute");
     config.directed    = get_bool_or_default("directed");
 
+    config.scramble_ids = get_bool_or_default("scramble_ids");
     if (config.is_hypergraph) {
         // Accept CLI spellings (hyphens are normalized above) and config-field aliases.
         // Unlike the legacy scalar parsers, consume each value completely.

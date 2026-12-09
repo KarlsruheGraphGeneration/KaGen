@@ -112,6 +112,10 @@ kagen_add_test(test_rmat_distribution
         FILES rmat/rmat_distribution_test.cpp
         CORES 1 2 4)
 
+kagen_add_test(test_rmat_scramble
+        FILES rmat/rmat_scramble_test.cpp
+        CORES 1 2 3 4)
+
 # Hypergraph Generator
 kagen_add_test(test_option_string_result
     FILES hypergraph/option_string_result_test.cpp

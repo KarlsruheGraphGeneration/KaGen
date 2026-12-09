@@ -186,6 +186,7 @@ struct PGeneratorConfig {
         GraphRedistribution::BALANCE_VERTICES; // experimental feature: not all generators support all distribution
                                                // types and may resort to fall-back or fail when called with unsupported
                                                // distribution types
+    bool scramble_ids = false;                 // Scramble vertex IDs as the Graph500 reference generator does (RMAT)
 
     double max_vertex_imbalance = 0.1; // RGG, RDG, RHG
 
