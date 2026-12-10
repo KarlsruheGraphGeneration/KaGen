@@ -19,11 +19,13 @@ protected:
 
 class FreightNetlFactory : public FileFormatFactory {
 public:
+    bool CanWrite(GraphType type) const final { return type == GraphType::GRAPH; }
     std::vector<std::string> DefaultExtensions() const final {
         return {"netl"};
     }
 
-    std::unique_ptr<GraphWriter> CreateWriter(
+protected:
+    std::unique_ptr<GraphWriter> CreateWriterImpl(
         const OutputGraphConfig& config, Graph& graph, GraphInfo info, const PEID rank, const PEID size) const final;
 };
 
@@ -39,11 +41,13 @@ protected:
 
 class FreightNetlEpFactory : public FileFormatFactory {
 public:
+    bool CanWrite(GraphType type) const final { return type == GraphType::GRAPH; }
     std::vector<std::string> DefaultExtensions() const final {
         return {"ep.netl"};
     }
 
-    std::unique_ptr<GraphWriter> CreateWriter(
+protected:
+    std::unique_ptr<GraphWriter> CreateWriterImpl(
         const OutputGraphConfig& config, Graph& graph, GraphInfo info, const PEID rank, const PEID size) const final;
 };
 } // namespace kagen

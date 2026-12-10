@@ -11,7 +11,12 @@ public:
 
     SSInt GenerateEdgeWeight(SInt u, SInt v);
 
+    //! Depends only on the pin set: not on pin order, pin representation or the number of PEs.
+    SSInt GenerateHyperedgeWeight(const Hypergraph& hypergraph, SInt e);
+
 private:
+    SSInt HashToWeight(SInt hash) const;
+
     const EdgeWeightConfig config_;
 };
 } // namespace kagen

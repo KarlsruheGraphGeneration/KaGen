@@ -16,5 +16,9 @@ public:
     void GenerateEdgeWeights(const XadjArray&, const AdjncyArray&, EdgeWeights& weights) final {
         weights.clear();
     }
+
+    void GenerateEdgeWeights(const Hypergraph&, EdgeWeights& weights) final {
+        weights.clear();
+    }
 };
 } // namespace kagen
