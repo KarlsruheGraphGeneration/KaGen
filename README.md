@@ -213,6 +213,21 @@ Experimental output formats include:
 One graph can be stored in multiple formats by passing the `-f` repeatedly, e.g., `-o out -f metis -f coordinates` will write two files `out.metis` and `out.xyz`.
 If you want each PE to write its edges to a seperate file, use the `--distributed-output` flag.
 
+### Hypergraph Models of Graphs
+
+A generated (or loaded) undirected graph can be transformed into a hypergraph model with `--hypergraph-model=<model>` (option string: `hypergraph_model=<model>`).
+The result is a hypergraph, written in a hypergraph format (default: `hmetis`) or returned by `KaGen::GenerateHypergraphFromOptionString()`.
+
+- `edge`: one two-pin net `{u, v}` per edge; the cut equals the edge cut of the graph
+- `neighborhood`: one net `{v} + N(v)` per vertex `v` (column-net model); connectivity - 1 equals the communication volume of SpMV / halo exchange
+- `open-neighborhood`: one net `N(v)` per non-isolated vertex `v`
+- `dual`: one hypervertex per edge `{u, v}` (numbered in ascending `(min, max)` order), one net per non-isolated vertex containing its incident edges; a hypergraph partition is an edge partition of the graph
+
+Net weights are selected with `--hypergraph-net-weights=<default|unit|degree>`: by default, the edge model uses edge weights, the dual model uses vertex weights and the neighborhood models are unweighted; `degree` weights the net of `v` by `deg(v)`.
+Vertex weights are kept (dual model: edge weights become hypervertex weights). Self-loops are ignored.
+Only the dual model communicates: one ID per edge between vertices on different PEs.
+Hypergraph models require in-memory generation.
+
 ## Using the KaGen Library
 
 The KaGen library is located at `build/library/libkagen.a` (use `-DBUILD_SHARED_LIBS=On` to build a shared library instead) and can be used in C++ and C projects.

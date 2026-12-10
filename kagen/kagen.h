@@ -223,6 +223,30 @@ std::unordered_map<std::string, VertexWeightGeneratorType> GetVertexWeightGenera
 
 std::ostream& operator<<(std::ostream& out, VertexWeightGeneratorType generator);
 
+//! Hypergraph model a generated (undirected) graph is transformed into.
+enum class HypergraphModel {
+    NONE,              //!< Keep the graph.
+    EDGE,              //!< One two-pin net {u, v} per edge.
+    NEIGHBORHOOD,      //!< One net {v} + N(v) per vertex v (column-net model).
+    OPEN_NEIGHBORHOOD, //!< One net N(v) per non-isolated vertex v.
+    DUAL,              //!< One hypervertex per edge, one net per non-isolated vertex v (edge partitioning).
+};
+
+std::unordered_map<std::string, HypergraphModel> GetHypergraphModelMap();
+
+std::ostream& operator<<(std::ostream& out, HypergraphModel model);
+
+//! Net weights of a hypergraph model.
+enum class HypergraphNetWeights {
+    DEFAULT, //!< Edge model: edge weights; dual model: vertex weights; neighborhood models: unweighted.
+    UNIT,    //!< Unweighted nets.
+    DEGREE,  //!< Net of vertex v has weight deg(v) (not for the edge model).
+};
+
+std::unordered_map<std::string, HypergraphNetWeights> GetHypergraphNetWeightsMap();
+
+std::ostream& operator<<(std::ostream& out, HypergraphNetWeights net_weights);
+
 enum class StreamingMode {
     ALL,
     ORDERED,

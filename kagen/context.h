@@ -216,6 +216,10 @@ struct PGeneratorConfig {
 
     OutputGraphConfig output_graph{};
 
+    // Transformation of a generated graph into a hypergraph model
+    HypergraphModel      hypergraph_model       = HypergraphModel::NONE;
+    HypergraphNetWeights hypergraph_net_weights = HypergraphNetWeights::DEFAULT;
+
     // Hypergraphs
     bool debug         = false;
     bool is_hypergraph = false; // If true, the generator produces hyperedge_offsets

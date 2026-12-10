@@ -394,6 +394,54 @@ std::ostream& operator<<(std::ostream& out, VertexWeightGeneratorType generator)
     return out << "<invalid>";
 }
 
+std::unordered_map<std::string, HypergraphModel> GetHypergraphModelMap() {
+    return {
+        {"none", HypergraphModel::NONE},
+        {"edge", HypergraphModel::EDGE},
+        {"neighborhood", HypergraphModel::NEIGHBORHOOD},
+        {"open-neighborhood", HypergraphModel::OPEN_NEIGHBORHOOD},
+        {"dual", HypergraphModel::DUAL},
+    };
+}
+
+std::ostream& operator<<(std::ostream& out, HypergraphModel model) {
+    switch (model) {
+        case HypergraphModel::NONE:
+            return out << "none";
+        case HypergraphModel::EDGE:
+            return out << "edge";
+        case HypergraphModel::NEIGHBORHOOD:
+            return out << "neighborhood";
+        case HypergraphModel::OPEN_NEIGHBORHOOD:
+            return out << "open-neighborhood";
+        case HypergraphModel::DUAL:
+            return out << "dual";
+    }
+
+    return out << "<invalid>";
+}
+
+std::unordered_map<std::string, HypergraphNetWeights> GetHypergraphNetWeightsMap() {
+    return {
+        {"default", HypergraphNetWeights::DEFAULT},
+        {"unit", HypergraphNetWeights::UNIT},
+        {"degree", HypergraphNetWeights::DEGREE},
+    };
+}
+
+std::ostream& operator<<(std::ostream& out, HypergraphNetWeights net_weights) {
+    switch (net_weights) {
+        case HypergraphNetWeights::DEFAULT:
+            return out << "default";
+        case HypergraphNetWeights::UNIT:
+            return out << "unit";
+        case HypergraphNetWeights::DEGREE:
+            return out << "degree";
+    }
+
+    return out << "<invalid>";
+}
+
 std::unordered_map<std::string, EdgeWeightGeneratorType> GetEdgeWeightGeneratorTypeMap() {
     return {
         {"default", EdgeWeightGeneratorType::DEFAULT},

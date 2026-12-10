@@ -129,6 +129,10 @@ kagen_add_test(test_io_compatibility
     FILES file/io_compatibility_test.cpp
     CORES 1 2 3 4)
 
+kagen_add_test(test_graph_to_hypergraph
+    FILES hypergraph/graph_to_hypergraph_test.cpp
+    CORES 1 2 3 4)
+
 kagen_add_test(test_hypergraph_options
     FILES hypergraph/option_string_test.cpp
     CORES 1 2 3 4)

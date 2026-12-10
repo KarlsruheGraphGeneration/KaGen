@@ -29,7 +29,7 @@ StreamingGenerator::StreamingGenerator(const std::string& options, const PEID ch
     if (config_.generator == GeneratorType::RMAT || config_.generator == GeneratorType::KRONECKER) {
         throw ConfigurationError("generator type not supported in streaming mode");
     }
-    if (config_.is_hypergraph) {
+    if (config_.is_hypergraph || config_.hypergraph_model != HypergraphModel::NONE) {
         throw ConfigurationError("hypergraphs are not supported in streaming mode");
     }
 }

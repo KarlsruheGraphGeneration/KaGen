@@ -580,6 +580,9 @@ void GenerateExternalMemoryToDisk(PGeneratorConfig config, MPI_Comm comm) {
     MPI_Comm_size(comm, &size);
 
     ValidateIOConfiguration(config, rank, size);
+    if (config.hypergraph_model != HypergraphModel::NONE) {
+        throw ConfigurationError("hypergraph models require in-memory generation");
+    }
     if (config.is_hypergraph && config.validate_simple_graph) {
         throw ConfigurationError("hypergraph validation requires in-memory generation");
     }

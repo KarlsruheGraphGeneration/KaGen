@@ -62,6 +62,10 @@ std::ostream& printGeneralParams(std::ostream& out, const PGeneratorConfig& conf
         out << "  Validate generated graph:           " << (config.validate_simple_graph ? "yes" : "no") << "\n";
         out << "  Statistics level:                   " << config.statistics_level << "\n";
     }
+    if (config.hypergraph_model != HypergraphModel::NONE) {
+        out << "  Hypergraph model:                   " << config.hypergraph_model << " (net weights: "
+            << config.hypergraph_net_weights << ")\n";
+    }
     out << "-------------------------------------------------------------------------------\n";
     return out;
 }
@@ -816,6 +820,24 @@ PGeneratorConfig CreateConfigFromString(const std::string& options_str, PGenerat
         }
         config.redistribution = distribution_it->second;
     }
+    {
+        const auto        models     = GetHypergraphModelMap();
+        const std::string model_name = get_string_or_default("hypergraph_model", StringifyEnum(config.hypergraph_model));
+        const auto        model_it   = models.find(model_name);
+        if (model_it == models.end()) {
+            throw std::runtime_error("invalid hypergraph model");
+        }
+        config.hypergraph_model = model_it->second;
+
+        const auto        net_weights      = GetHypergraphNetWeightsMap();
+        const std::string net_weights_name =
+            get_string_or_default("hypergraph_net_weights", StringifyEnum(config.hypergraph_net_weights));
+        const auto net_weights_it = net_weights.find(net_weights_name);
+        if (net_weights_it == net_weights.end()) {
+            throw std::runtime_error("invalid hypergraph net weights");
+        }
+        config.hypergraph_net_weights = net_weights_it->second;
+    }
 
     {
         // edge weight generation
@@ -870,7 +892,9 @@ PGeneratorConfig CreateConfigFromString(const std::string& options_str, PGenerat
         if (config.edge_weights.generator_type == EdgeWeightGeneratorType::EUCLIDEAN_DISTANCE) {
             throw std::runtime_error("euclidean distance edge weights are not supported for hypergraphs");
         }
+    }
 
+    if (config.is_hypergraph || config.hypergraph_model != HypergraphModel::NONE) {
         if (!config.output_graph.formats_explicit && config.output_graph.formats.size() == 1
             && config.output_graph.formats.front() == FileFormat::EDGE_LIST) {
             config.output_graph.formats = {FileFormat::HMETIS};

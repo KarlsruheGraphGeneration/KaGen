@@ -208,7 +208,11 @@ void ValidateIOConfiguration(PGeneratorConfig& config, const PEID rank, const PE
             if (config.is_hypergraph)
                 throw IOError("selected graph generator does not produce hypergraphs");
     }
-    ValidateOutputFormats(config.output_graph, config.is_hypergraph ? GraphType::HYPERGRAPH : GraphType::GRAPH);
+    if (config.is_hypergraph && config.hypergraph_model != HypergraphModel::NONE) {
+        throw IOError("hypergraph models can only be built from graphs");
+    }
+    const bool writes_hypergraph = config.is_hypergraph || config.hypergraph_model != HypergraphModel::NONE;
+    ValidateOutputFormats(config.output_graph, writes_hypergraph ? GraphType::HYPERGRAPH : GraphType::GRAPH);
 }
 
 std::vector<SInt> ReadExplicitVertexDistribution(const std::string& filename, const bool is_prefix_sum) {

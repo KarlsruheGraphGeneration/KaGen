@@ -5,6 +5,7 @@
 #include "kagen/factories.h"
 #include "kagen/generators/generator.h"
 #include "kagen/io.h"
+#include "kagen/tools/graph_to_hypergraph.h"
 #include "kagen/tools/statistics.h"
 #include "kagen/tools/validator.h"
 
@@ -87,8 +88,11 @@ bool Validate(Graph& graph, const PGeneratorConfig& config, MPI_Comm comm) {
 
 bool Validate(const Hypergraph& hypergraph, const PGeneratorConfig& config, MPI_Comm comm) {
     // Distinct geometric centers may legitimately induce identical pin sets.
+    // Vertices with equal neighborhoods (or leaves of the same edge) induce equal nets in the graph models.
     const bool allow_multi_edges = config.allow_duplicates || config.generator == GeneratorType::HRGG_2D
-                                   || config.generator == GeneratorType::H_RHG;
+                                   || config.generator == GeneratorType::H_RHG
+                                   || (config.hypergraph_model != HypergraphModel::NONE
+                                       && config.hypergraph_model != HypergraphModel::EDGE);
     return ValidateHypergraph(hypergraph, allow_multi_edges, comm);
 }
 
@@ -294,6 +298,76 @@ void WriteToDisk(Instance& instance, PGeneratorConfig config, MPI_Comm comm) {
                   << std::endl;
     }
 }
+
+void ValidateHypergraphModel(const PGeneratorConfig& config, const bool is_hypergraph) {
+    if (config.hypergraph_model == HypergraphModel::NONE) {
+        return;
+    }
+    if (is_hypergraph) {
+        throw ConfigurationError("hypergraph models can only be built from graphs");
+    }
+    if (config.directed
+        && (config.hypergraph_model == HypergraphModel::EDGE || config.hypergraph_model == HypergraphModel::DUAL)) {
+        throw ConfigurationError("the edge and dual hypergraph models require an undirected graph");
+    }
+    if (config.hypergraph_model == HypergraphModel::EDGE
+        && config.hypergraph_net_weights == HypergraphNetWeights::DEGREE) {
+        throw ConfigurationError("degree net weights are not available for the edge hypergraph model");
+    }
+}
+
+//! Generates a graph and transforms it into the configured hypergraph model. Generators build edge lists, thus the
+//! graph is always generated as edge list.
+Hypergraph RunGeneratorAndBuildHypergraphModel(
+    const PGeneratorConfig& config, std::unique_ptr<Generator> generator, MPI_Comm comm) {
+    PEID rank;
+    MPI_Comm_rank(comm, &rank);
+    const bool output_info = rank == ROOT && !config.quiet;
+
+    Graph graph = RunGenerator<Graph>(config, std::move(generator), GraphRepresentation::EDGE_LIST, comm);
+
+    if (output_info) {
+        std::cout << "Building " << config.hypergraph_model << " hypergraph model ... " << std::flush;
+    }
+    const auto t_start = MPI_Wtime();
+    Hypergraph hypergraph =
+        TransformGraphToHypergraph(std::move(graph), config.hypergraph_model, config.hypergraph_net_weights, comm);
+    MPI_Barrier(comm);
+    const auto t_end = MPI_Wtime();
+    if (output_info) {
+        std::cout << "OK" << '\n';
+    }
+
+    if (config.validate_simple_graph) {
+        if (output_info) {
+            std::cout << "Validating hypergraph ... " << std::flush;
+        }
+        bool success = Validate(hypergraph, config, comm);
+        MPI_Allreduce(MPI_IN_PLACE, &success, 1, MPI_C_BOOL, MPI_LAND, comm);
+        if (!success) {
+            if (rank == ROOT) {
+                std::cerr << "Error: hypergraph validation failed\n";
+            }
+            MPI_Abort(comm, 1);
+        } else if (output_info) {
+            std::cout << "OK" << '\n';
+        }
+    }
+
+    if (!config.quiet) {
+        if (output_info) {
+            std::cout << "Building the hypergraph model took " << std::fixed << std::setprecision(3)
+                      << t_end - t_start << " seconds" << '\n';
+            std::cout << "-------------------------------------------------------------------------------" << '\n';
+        }
+        PrintStatistics(hypergraph, GraphRepresentation::CSR, config.statistics_level, rank == ROOT, comm);
+        if (output_info && config.statistics_level != StatisticsLevel::NONE) {
+            std::cout << "-------------------------------------------------------------------------------" << '\n';
+        }
+    }
+
+    return hypergraph;
+}
 } // namespace
 
 void GenerateInMemoryToDisk(PGeneratorConfig config, MPI_Comm comm) {
@@ -307,7 +381,11 @@ void GenerateInMemoryToDisk(PGeneratorConfig config, MPI_Comm comm) {
     // The generator decides the instance kind, e.g., after probing an input file.
     const PGeneratorConfig normalized_config = NormalizeConfig(config, comm);
     auto                   generator         = CreateGenerator(normalized_config, comm);
-    if (generator->IsHypergraph()) {
+    ValidateHypergraphModel(normalized_config, generator->IsHypergraph());
+    if (normalized_config.hypergraph_model != HypergraphModel::NONE) {
+        auto hypergraph = RunGeneratorAndBuildHypergraphModel(normalized_config, std::move(generator), comm);
+        WriteToDisk(hypergraph, std::move(config), comm);
+    } else if (generator->IsHypergraph()) {
         auto hypergraph =
             RunGenerator<Hypergraph>(normalized_config, std::move(generator), GraphRepresentation::CSR, comm);
         WriteToDisk(hypergraph, std::move(config), comm);
@@ -321,6 +399,15 @@ template <typename Instance>
 Instance GenerateInMemory(const PGeneratorConfig& config, const GraphRepresentation representation, MPI_Comm comm) {
     const PGeneratorConfig normalized_config = NormalizeConfig(config, comm);
     auto                   generator         = CreateGenerator(normalized_config, comm);
+    ValidateHypergraphModel(normalized_config, generator->IsHypergraph());
+    if (normalized_config.hypergraph_model != HypergraphModel::NONE) {
+        if constexpr (kIsHypergraph<Instance>) {
+            // The graph representation is fixed by the transformation
+            return RunGeneratorAndBuildHypergraphModel(normalized_config, std::move(generator), comm);
+        } else {
+            throw ConfigurationError("options request a hypergraph model; expected a graph");
+        }
+    }
     if (generator->IsHypergraph() != kIsHypergraph<Instance>) {
         throw ConfigurationError(
             kIsHypergraph<Instance> ? "options request a graph; expected a hypergraph"

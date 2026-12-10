@@ -462,6 +462,22 @@ For hypergraphs, checks incidence arrays, vertex IDs, duplicate pins and model-s
         "--vertexweights-range-end", config.vertex_weights.weight_range_end,
         "(Excluded) end of weight range to be used for vertex weights.");
 
+    // Hypergraph model options
+    app.add_option("--hypergraph-model", config.hypergraph_model)
+        ->transform(CLI::CheckedTransformer(GetHypergraphModelMap()).description(""))
+        ->description(R"(Transform the generated graph into a hypergraph model, available models are:
+  - none:              keep the graph
+  - edge:              one two-pin net {u, v} per edge
+  - neighborhood:      one net {v} + N(v) per vertex v (communication volume of SpMV / halo exchange)
+  - open-neighborhood: one net N(v) per non-isolated vertex v
+  - dual:              one hypervertex per edge, one net per vertex (edge partitioning))");
+    app.add_option("--hypergraph-net-weights", config.hypergraph_net_weights)
+        ->transform(CLI::CheckedTransformer(GetHypergraphNetWeightsMap()).description(""))
+        ->description(R"(Net weights of the hypergraph model:
+  - default: edge model: edge weights; dual model: vertex weights; neighborhood models: unweighted
+  - unit:    unweighted nets
+  - degree:  the net of vertex v has weight deg(v) (not for the edge model))");
+
     // Permute Options
     app.add_flag(
         "--permute", config.permute,
@@ -1001,6 +1017,11 @@ int main(int argc, char* argv[]) {
         if (std::find(config.output_graph.formats.begin(), config.output_graph.formats.end(), FileFormat::COORDINATES)
             != config.output_graph.formats.end()) {
             config.coordinates = true;
+        }
+
+        // Hypergraph models are written in a hypergraph format
+        if (config.hypergraph_model != HypergraphModel::NONE && !config.output_graph.formats_explicit) {
+            config.output_graph.formats = {FileFormat::HMETIS};
         }
 
         // If use more than one output format, always make output filenames distinct by appending the default
