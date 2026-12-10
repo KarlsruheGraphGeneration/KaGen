@@ -1,15 +1,13 @@
-#include "kagen/tools/graph_to_hypergraph.h"
-
 #include "kagen/generators/generator.h"
 #include "kagen/kagen.h"
+#include "kagen/tools/graph_to_hypergraph.h"
 #include "kagen/tools/validator.h"
-
-#include "gather.h"
-#include "hypergraph/utils.h"
 
 #include <gtest/gtest.h>
 #include <mpi.h>
 
+#include "gather.h"
+#include "hypergraph/utils.h"
 #include <algorithm>
 #include <numeric>
 #include <sstream>
@@ -27,6 +25,7 @@ using testing::GatherHypergraph;
 // Edge {u, v} has weight 10 * u + v + 1, vertex v has weight 100 + v.
 //
 constexpr SInt kNumVertices = 6;
+constexpr SInt kSeed        = 1;
 
 const std::vector<std::pair<SInt, SInt>> kEdges = {{0, 1}, {0, 2}, {1, 2}, {2, 3}, {3, 4}, {4, 4}};
 
@@ -43,8 +42,8 @@ VertexRange LocalVertexRange(const SInt n) {
 
 Graph BuildLocalGraph(const GraphRepresentation representation, const bool weighted) {
     Graph graph;
-    graph.vertex_range   = LocalVertexRange(kNumVertices);
-    graph.representation = representation;
+    graph.vertex_range       = LocalVertexRange(kNumVertices);
+    graph.representation     = representation;
     const auto [first, last] = graph.vertex_range;
 
     Edgelist edges;
@@ -115,6 +114,58 @@ SInt GlobalNumberOfVertices(const Hypergraph& hypergraph) {
     return n;
 }
 
+//
+// Reference models that depend on the ownership of edges. `edges` is a global edge list that contains both
+// directions of every edge, sorted by (u, v); the owned edges, in ascending (owner, neighbor) order, are the nets of
+// the edge model and the hypervertices of the dual model.
+//
+std::vector<std::pair<SInt, SInt>> OwnedEdges(const Edgelist& edges, const SInt seed) {
+    std::vector<std::pair<SInt, SInt>> owned_edges; // (owner, neighbor)
+    for (const auto& [u, v]: edges) {
+        if (u != v && HypergraphModelEdgeOwner(u, v, seed) == u) {
+            owned_edges.emplace_back(u, v);
+        }
+    }
+    return owned_edges;
+}
+
+ExpandedHypergraph BuildReferenceEdgeModel(const Edgelist& edges, const SInt seed) {
+    ExpandedHypergraph nets;
+    for (const auto& [u, v]: OwnedEdges(edges, seed)) {
+        nets.push_back({std::min(u, v), std::max(u, v)});
+    }
+    return nets;
+}
+
+struct ReferenceDual {
+    ExpandedHypergraph                 nets;
+    std::vector<std::pair<SInt, SInt>> hypervertices; // (owner, neighbor)
+};
+
+ReferenceDual BuildReferenceDual(const Edgelist& edges, const SInt n, const SInt seed) {
+    ReferenceDual reference;
+    reference.hypervertices = OwnedEdges(edges, seed);
+
+    std::vector<std::vector<SInt>> nets(n);
+    for (const auto& [u, v]: edges) {
+        if (u == v) {
+            continue;
+        }
+        const SInt owner = HypergraphModelEdgeOwner(u, v, seed);
+        const auto edge  = std::make_pair(owner, owner == u ? v : u);
+        nets[u].push_back(
+            std::lower_bound(reference.hypervertices.begin(), reference.hypervertices.end(), edge)
+            - reference.hypervertices.begin());
+    }
+    for (auto& net: nets) {
+        std::sort(net.begin(), net.end());
+        if (!net.empty()) {
+            reference.nets.push_back(std::move(net));
+        }
+    }
+    return reference;
+}
+
 struct ExpectedHypergraph {
     SInt               num_vertices;
     ExpandedHypergraph nets;
@@ -129,7 +180,7 @@ void ExpectTransformation(
         SCOPED_TRACE(::testing::Message() << "representation: " << representation);
 
         const Hypergraph hypergraph = TransformGraphToHypergraph(
-            BuildLocalGraph(representation, weighted), model, net_weights, MPI_COMM_WORLD);
+            BuildLocalGraph(representation, weighted), model, net_weights, kSeed, MPI_COMM_WORLD);
 
         EXPECT_EQ(GlobalNumberOfVertices(hypergraph), expected.num_vertices);
         EXPECT_EQ(GatherHypergraph(hypergraph), expected.nets);
@@ -139,16 +190,37 @@ void ExpectTransformation(
     }
 }
 
+//! Both directions of the edges of the small test graph, sorted by (u, v).
+Edgelist SmallGraphEdges() {
+    Edgelist edges;
+    for (const auto& [u, v]: kEdges) {
+        edges.emplace_back(u, v);
+        edges.emplace_back(v, u);
+    }
+    std::sort(edges.begin(), edges.end());
+    return edges;
+}
+
+// Expected edge model of the small test graph: nets follow the hash-based ownership of the edges
+ExpectedHypergraph ExpectedEdgeModel(const bool edge_weights_as_net_weights) {
+    ExpectedHypergraph expected{kNumVertices, BuildReferenceEdgeModel(SmallGraphEdges(), kSeed), {}, {}};
+    if (edge_weights_as_net_weights) {
+        for (const auto& net: expected.nets) {
+            expected.net_weights.push_back(EdgeWeight(net[0], net[1]));
+        }
+    }
+    expected.vertex_weights = {100, 101, 102, 103, 104, 105};
+    return expected;
+}
+
 TEST(GraphToHypergraph, EdgeModel) {
-    ExpectTransformation(
-        HypergraphModel::EDGE, HypergraphNetWeights::DEFAULT, true,
-        {6, {{0, 1}, {0, 2}, {1, 2}, {2, 3}, {3, 4}}, {2, 3, 13, 24, 35}, {100, 101, 102, 103, 104, 105}});
+    const ExpectedHypergraph expected = ExpectedEdgeModel(true);
+    ASSERT_EQ(expected.nets.size(), 5);
+    ExpectTransformation(HypergraphModel::EDGE, HypergraphNetWeights::DEFAULT, true, expected);
 }
 
 TEST(GraphToHypergraph, EdgeModelWithUnitNetWeights) {
-    ExpectTransformation(
-        HypergraphModel::EDGE, HypergraphNetWeights::UNIT, true,
-        {6, {{0, 1}, {0, 2}, {1, 2}, {2, 3}, {3, 4}}, {}, {100, 101, 102, 103, 104, 105}});
+    ExpectTransformation(HypergraphModel::EDGE, HypergraphNetWeights::UNIT, true, ExpectedEdgeModel(false));
 }
 
 TEST(GraphToHypergraph, NeighborhoodModel) {
@@ -169,17 +241,48 @@ TEST(GraphToHypergraph, OpenNeighborhoodModel) {
         {6, {{1, 2}, {0, 2}, {0, 1, 3}, {2, 4}, {3}}, {2, 2, 3, 2, 1}, {}});
 }
 
-// Hypervertices (edges): 0 = {0, 1}, 1 = {0, 2}, 2 = {1, 2}, 3 = {2, 3}, 4 = {3, 4}
+// Expected dual model of the small test graph: IDs follow the hash-based ownership of the edges
+ExpectedHypergraph ExpectedDual(const bool weighted, const bool degree_net_weights) {
+    const ReferenceDual reference = BuildReferenceDual(SmallGraphEdges(), kNumVertices, kSeed);
+
+    ExpectedHypergraph expected{reference.hypervertices.size(), reference.nets, {}, {}};
+    if (degree_net_weights) {
+        expected.net_weights = {2, 2, 3, 2, 1};
+    } else if (weighted) {
+        expected.net_weights = {100, 101, 102, 103, 104};
+    }
+    if (weighted) {
+        for (const auto& [u, v]: reference.hypervertices) {
+            expected.vertex_weights.push_back(EdgeWeight(u, v));
+        }
+    }
+    return expected;
+}
+
 TEST(GraphToHypergraph, DualModel) {
-    ExpectTransformation(
-        HypergraphModel::DUAL, HypergraphNetWeights::DEFAULT, true,
-        {5, {{0, 1}, {0, 2}, {1, 2, 3}, {3, 4}, {4}}, {100, 101, 102, 103, 104}, {2, 3, 13, 24, 35}});
+    const ExpectedHypergraph expected = ExpectedDual(true, false);
+    ASSERT_EQ(expected.num_vertices, 5);
+    ASSERT_EQ(expected.nets.size(), 5);
+    ExpectTransformation(HypergraphModel::DUAL, HypergraphNetWeights::DEFAULT, true, expected);
 }
 
 TEST(GraphToHypergraph, DualModelWithDegreeNetWeights) {
-    ExpectTransformation(
-        HypergraphModel::DUAL, HypergraphNetWeights::DEGREE, false,
-        {5, {{0, 1}, {0, 2}, {1, 2, 3}, {3, 4}, {4}}, {2, 2, 3, 2, 1}, {}});
+    ExpectTransformation(HypergraphModel::DUAL, HypergraphNetWeights::DEGREE, false, ExpectedDual(false, true));
+}
+
+TEST(GraphToHypergraph, HypergraphModelEdgeOwnerIsSymmetricAndBalanced) {
+    SInt num_owned_by_lower = 0;
+    for (SInt u = 0; u < 100; ++u) {
+        for (SInt v = u + 1; v < 100; ++v) {
+            const SInt owner = HypergraphModelEdgeOwner(u, v, kSeed);
+            ASSERT_EQ(owner, HypergraphModelEdgeOwner(v, u, kSeed));
+            ASSERT_TRUE(owner == u || owner == v);
+            num_owned_by_lower += owner == u;
+        }
+    }
+    // 4950 edges: the lower endpoint should own about half of them
+    EXPECT_GT(num_owned_by_lower, 2300);
+    EXPECT_LT(num_owned_by_lower, 2650);
 }
 
 TEST(GraphToHypergraph, DualModelRejectsMissingReverseEdge) {
@@ -194,14 +297,15 @@ TEST(GraphToHypergraph, DualModelRejectsMissingReverseEdge) {
     graph.representation = GraphRepresentation::EDGE_LIST;
     graph.edges          = {{0, 1}, {0, 2}, {2, 0}};
     EXPECT_THROW(
-        TransformGraphToHypergraph(std::move(graph), HypergraphModel::DUAL, HypergraphNetWeights::DEFAULT, MPI_COMM_WORLD),
+        TransformGraphToHypergraph(
+            std::move(graph), HypergraphModel::DUAL, HypergraphNetWeights::DEFAULT, kSeed, MPI_COMM_WORLD),
         std::runtime_error);
 }
 
 //
 // Generated graphs: compare against a reference built from the gathered graph.
 //
-ExpandedHypergraph ReferenceModel(const Graph& local_graph, const HypergraphModel model) {
+ExpandedHypergraph ReferenceModel(const Graph& local_graph, const HypergraphModel model, const SInt seed) {
     Graph global_graph = testing::GatherEdgeLists(local_graph);
     auto& edges        = global_graph.edges;
     std::sort(edges.begin(), edges.end());
@@ -219,11 +323,7 @@ ExpandedHypergraph ReferenceModel(const Graph& local_graph, const HypergraphMode
     ExpandedHypergraph nets;
     switch (model) {
         case HypergraphModel::EDGE:
-            for (const auto& [u, v]: edges) {
-                if (u < v) {
-                    nets.push_back({u, v});
-                }
-            }
+            nets = BuildReferenceEdgeModel(edges, seed);
             break;
 
         case HypergraphModel::NEIGHBORHOOD:
@@ -240,26 +340,9 @@ ExpandedHypergraph ReferenceModel(const Graph& local_graph, const HypergraphMode
             }
             break;
 
-        case HypergraphModel::DUAL: {
-            std::vector<std::pair<SInt, SInt>> ids; // sorted (u, v) with u < v
-            for (const auto& [u, v]: edges) {
-                if (u < v) {
-                    ids.emplace_back(u, v);
-                }
-            }
-            for (SInt v = 0; v < n; ++v) {
-                std::vector<SInt> net;
-                for (const SInt u: adjacency[v]) {
-                    const auto edge = std::make_pair(std::min(u, v), std::max(u, v));
-                    net.push_back(std::lower_bound(ids.begin(), ids.end(), edge) - ids.begin());
-                }
-                std::sort(net.begin(), net.end());
-                if (!net.empty()) {
-                    nets.push_back(std::move(net));
-                }
-            }
+        case HypergraphModel::DUAL:
+            nets = BuildReferenceDual(edges, n, seed).nets;
             break;
-        }
 
         case HypergraphModel::NONE:
             break;
@@ -275,18 +358,21 @@ TEST_P(GeneratedGraphToHypergraph, MatchesReference) {
     KaGen      generator(MPI_COMM_WORLD);
     const auto graph = generator.GenerateFromOptionString(options);
 
+    // The seed determines both the graph and the ownership of edges in the edge and dual models
     std::stringstream model_options;
     model_options << options << ";hypergraph_model=" << model;
     const auto hypergraph = generator.GenerateHypergraphFromOptionString(model_options.str());
 
-    EXPECT_EQ(GatherHypergraph(hypergraph), ReferenceModel(graph, model));
+    const SInt seed = std::stoull(options.substr(options.find("seed=") + 5));
+    EXPECT_EQ(GatherHypergraph(hypergraph), ReferenceModel(graph, model, seed));
     EXPECT_TRUE(ValidateHypergraph(hypergraph, true, MPI_COMM_WORLD));
 }
 
 INSTANTIATE_TEST_SUITE_P(
     GraphToHypergraph, GeneratedGraphToHypergraph,
     ::testing::Combine(
-        ::testing::Values("rgg2d;n=512;r=0.05", "rhg;n=512;d=8;gamma=2.8", "gnm_undirected;n=256;m=1024"),
+        ::testing::Values(
+            "rgg2d;n=512;r=0.05;seed=1", "rhg;n=512;d=8;gamma=2.8;seed=2", "gnm_undirected;n=256;m=1024;seed=3"),
         ::testing::Values(
             HypergraphModel::EDGE, HypergraphModel::NEIGHBORHOOD, HypergraphModel::OPEN_NEIGHBORHOOD,
             HypergraphModel::DUAL)));

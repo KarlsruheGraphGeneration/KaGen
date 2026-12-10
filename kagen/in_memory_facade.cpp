@@ -329,9 +329,9 @@ Hypergraph RunGeneratorAndBuildHypergraphModel(
     if (output_info) {
         std::cout << "Building " << config.hypergraph_model << " hypergraph model ... " << std::flush;
     }
-    const auto t_start = MPI_Wtime();
-    Hypergraph hypergraph =
-        TransformGraphToHypergraph(std::move(graph), config.hypergraph_model, config.hypergraph_net_weights, comm);
+    const auto t_start    = MPI_Wtime();
+    Hypergraph hypergraph = TransformGraphToHypergraph(
+        std::move(graph), config.hypergraph_model, config.hypergraph_net_weights, static_cast<SInt>(config.seed), comm);
     MPI_Barrier(comm);
     const auto t_end = MPI_Wtime();
     if (output_info) {

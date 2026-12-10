@@ -4,6 +4,7 @@
 #include "kagen/tools/utils.h"
 
 #include <algorithm>
+#include <cstdint>
 #include <numeric>
 #include <stdexcept>
 #include <tuple>
@@ -11,6 +12,14 @@
 
 namespace kagen {
 namespace {
+//! Finalizer of the splitmix64 PRNG: a cheap 64-bit mixing function.
+std::uint64_t SplitMix64(std::uint64_t x) {
+    x += 0x9e3779b97f4a7c15ULL;
+    x = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9ULL;
+    x = (x ^ (x >> 27)) * 0x94d049bb133111ebULL;
+    return x ^ (x >> 31);
+}
+
 // Sorts the adjacency of each local vertex in ascending order and returns the CSR offsets of the local vertices.
 // Edge lists are interpreted as CSR whose targets are `edges[e].second`.
 XadjArray SortAdjacency(Graph& graph) {
@@ -56,14 +65,19 @@ XadjArray SortAdjacency(Graph& graph) {
     return std::move(graph.xadj);
 }
 
+// Each edge {u, v} becomes the net {min(u, v), max(u, v)} on the PE of its owner (see HypergraphModelEdgeOwner());
+// nets are ordered by (owner, other endpoint).
 template <typename Target>
-Hypergraph BuildEdgeModel(Graph& graph, const XadjArray& xadj, const Target& target) {
+Hypergraph BuildEdgeModel(Graph& graph, const XadjArray& xadj, const Target& target, const SInt seed) {
     const SInt first_vertex = graph.vertex_range.first;
+    const auto is_owner     = [&](const SInt u, const SInt v) {
+        return u != v && HypergraphModelEdgeOwner(u, v, seed) == u;
+    };
 
     SInt num_nets = 0;
     for (SInt u = graph.vertex_range.first; u < graph.vertex_range.second; ++u) {
         for (SInt e = xadj[u - first_vertex]; e < xadj[u - first_vertex + 1]; ++e) {
-            num_nets += target(e) > u;
+            num_nets += is_owner(u, target(e));
         }
     }
 
@@ -77,9 +91,9 @@ Hypergraph BuildEdgeModel(Graph& graph, const XadjArray& xadj, const Target& tar
     for (SInt u = graph.vertex_range.first; u < graph.vertex_range.second; ++u) {
         for (SInt e = xadj[u - first_vertex]; e < xadj[u - first_vertex + 1]; ++e) {
             const SInt v = target(e);
-            if (v > u) {
-                hypergraph.hyperedge_pins.push_back(u);
-                hypergraph.hyperedge_pins.push_back(v);
+            if (is_owner(u, v)) {
+                hypergraph.hyperedge_pins.push_back(std::min(u, v));
+                hypergraph.hyperedge_pins.push_back(std::max(u, v));
                 hypergraph.hyperedge_offsets.push_back(hypergraph.hyperedge_pins.size());
                 if (!graph.edge_weights.empty()) {
                     hypergraph.hyperedge_weights.push_back(graph.edge_weights[e]);
@@ -173,14 +187,18 @@ ExchangeIDs(const std::vector<std::vector<SInt>>& send_buffers, MPI_Comm comm) {
     return {std::move(recv_buf), std::move(recv_offsets)};
 }
 
-// Hypervertex IDs: the edges {u, v} with u < v are numbered in ascending (u, v) order. The edge is owned by the PE of
-// u; thus, the upper edges (v > u) of a local vertex u get the consecutive IDs [upper_begin[u], upper_begin[u + 1]).
-// The net of a vertex v also needs the IDs of its lower edges (u < v):
-// - for a local u, v visits u's upper edges in ascending order, i.e., the next unused ID of u is the ID of {u, v};
-// - for a remote u, the PE of u sends the ID; both PEs agree on the order (v, u) of these IDs, so no keys are sent.
+// Hypervertex IDs: each edge {u, v} is owned by one of its endpoints, chosen by HypergraphModelEdgeOwner(); this
+// balances the hypervertices and the cut-edge messages independently of the vertex numbering. Each vertex numbers the
+// edges it owns consecutively, i.e., IDs are assigned in ascending (owner, neighbor) order and do not depend on the
+// number of PEs. The net of a vertex v contains the IDs of all its edges:
+// - edges owned by v: the consecutive IDs of v;
+// - edges owned by a local u: v visits u's owned edges to local vertices in ascending order, i.e., a cursor over u's
+//   adjacency yields the ID of {u, v};
+// - edges owned by a remote u: the PE of u sends the ID; both PEs agree on the order (v, u) of these IDs, so no keys
+//   are sent.
 template <typename Target>
 Hypergraph BuildDualModel(
-    Graph& graph, const XadjArray& xadj, const Target& target, const HypergraphNetWeights net_weights,
+    Graph& graph, const XadjArray& xadj, const Target& target, const HypergraphNetWeights net_weights, const SInt seed,
     MPI_Comm comm) {
     PEID rank, size;
     MPI_Comm_rank(comm, &rank);
@@ -188,29 +206,37 @@ Hypergraph BuildDualModel(
 
     const SInt first_vertex = graph.vertex_range.first;
     const SInt n            = graph.NumberOfLocalVertices();
+    const auto is_local     = [&](const SInt v) {
+        return v >= first_vertex && v < graph.vertex_range.second;
+    };
 
-    // Pass 1: number the upper edges
-    std::vector<SInt> upper_begin(n + 1, 0);
-    SInt              num_internal_upper_edges = 0; // Upper edges with both endpoints on this PE
+    // Pass 1: decide which edges are owned by their local endpoint and number them
+    std::vector<bool> owned(xadj[n], false);
+    std::vector<SInt> owned_begin(n + 1, 0);
+    SInt              num_internal_owned_edges = 0; // Owned edges with both endpoints on this PE
     for (SInt u = 0; u < n; ++u) {
+        const SInt global_u = u + first_vertex;
         for (SInt e = xadj[u]; e < xadj[u + 1]; ++e) {
             const SInt v = target(e);
-            upper_begin[u + 1] += v > u + first_vertex;
-            num_internal_upper_edges += v > u + first_vertex && v < graph.vertex_range.second;
+            if (v != global_u && HypergraphModelEdgeOwner(global_u, v, seed) == global_u) {
+                owned[e] = true;
+                ++owned_begin[u + 1];
+                num_internal_owned_edges += is_local(v);
+            }
         }
     }
-    std::partial_sum(upper_begin.begin(), upper_begin.end(), upper_begin.begin());
-    const SInt num_local_hypervertices = upper_begin[n];
+    std::partial_sum(owned_begin.begin(), owned_begin.end(), owned_begin.begin());
+    const SInt num_local_hypervertices = owned_begin[n];
     SInt       first_id                = 0;
     MPI_Exscan(&num_local_hypervertices, &first_id, 1, KAGEN_MPI_SINT, MPI_SUM, comm);
     if (rank == ROOT) {
         first_id = 0;
     }
-    for (auto& id: upper_begin) {
+    for (auto& id: owned_begin) {
         id += first_id;
     }
 
-    // Pass 2: send the IDs of cut edges to the PE of their upper endpoint
+    // Pass 2: send the IDs of owned cut edges to the PE of their other endpoint
     std::vector<VertexRange> ranges;
     std::vector<SInt>        recv_ids;
     std::vector<SInt>        recv_offsets;
@@ -219,13 +245,13 @@ Hypergraph BuildDualModel(
 
         std::vector<std::vector<std::pair<SInt, SInt>>> cut_edges(size); // (v, id)
         for (SInt u = 0; u < n; ++u) {
-            SInt id = upper_begin[u];
+            SInt id = owned_begin[u];
             for (SInt e = xadj[u]; e < xadj[u + 1]; ++e) {
-                const SInt v = target(e);
-                if (v <= u + first_vertex) {
+                if (!owned[e]) {
                     continue;
                 }
-                if (v >= graph.vertex_range.second) {
+                const SInt v = target(e);
+                if (!is_local(v)) {
                     cut_edges[FindPEInRangeWithBinarySearch(v, ranges)].emplace_back(v, id);
                 }
                 ++id;
@@ -259,32 +285,43 @@ Hypergraph BuildDualModel(
         hypergraph.hyperedge_weights.reserve(n);
     }
 
-    const auto        corrupted = [] {
+    const auto corrupted = [] {
         throw std::runtime_error("dual hypergraph model requires an undirected graph without duplicate edges");
     };
-    std::vector<SInt> next_id(upper_begin.begin(), upper_begin.end() - 1);
+    std::vector<SInt> next_id(owned_begin.begin(), owned_begin.end() - 1); // Cursor of u: next owned ID ...
+    std::vector<SInt> next_edge(xadj.begin(), xadj.end() - 1);             // ... and its position in u's adjacency
     std::vector<SInt> recv_pos(recv_offsets.begin(), recv_offsets.end() - (size > 1 ? 1 : 0));
     auto&             pins = hypergraph.hyperedge_pins;
 
     for (SInt v = 0; v < n; ++v) {
         const SInt global_v  = v + first_vertex;
         const SInt net_begin = pins.size();
-        SInt       id        = upper_begin[v];
+        SInt       id        = owned_begin[v];
         for (SInt e = xadj[v]; e < xadj[v + 1]; ++e) {
             const SInt u = target(e);
-            if (u > global_v) {
+            if (u == global_v) {
+                continue; // Self-loop
+            }
+            if (owned[e]) {
                 pins.push_back(id++);
                 if (!graph.edge_weights.empty()) {
                     hypergraph.vertex_weights.push_back(graph.edge_weights[e]);
                 }
-            } else if (u >= first_vertex && u < global_v) {
+            } else if (is_local(u)) {
+                // Skip u's owned edges to remote vertices: the next owned edge to a local vertex must be {u, v}
                 const SInt local_u = u - first_vertex;
-                if (next_id[local_u] == upper_begin[local_u + 1]) {
+                SInt&      pos     = next_edge[local_u];
+                while (pos < xadj[local_u + 1] && !(owned[pos] && is_local(target(pos)))) {
+                    next_id[local_u] += owned[pos];
+                    ++pos;
+                }
+                if (pos == xadj[local_u + 1] || target(pos) != global_v) {
                     corrupted();
                 }
                 pins.push_back(next_id[local_u]++);
-                --num_internal_upper_edges;
-            } else if (u < first_vertex) {
+                ++pos;
+                --num_internal_owned_edges;
+            } else {
                 const PEID pe = FindPEInRangeWithBinarySearch(u, ranges);
                 if (recv_pos[pe] == recv_offsets[pe + 1]) {
                     corrupted();
@@ -304,8 +341,8 @@ Hypergraph BuildDualModel(
         }
     }
 
-    // Every internal upper edge and every received ID must have been used exactly once
-    if (num_internal_upper_edges != 0) {
+    // Every internal owned edge and every received ID must have been used exactly once
+    if (num_internal_owned_edges != 0) {
         corrupted();
     }
     for (PEID pe = 0; pe < static_cast<PEID>(recv_pos.size()); ++pe) {
@@ -320,10 +357,10 @@ Hypergraph BuildDualModel(
 template <typename Target>
 Hypergraph Build(
     Graph& graph, const XadjArray& xadj, const Target& target, const HypergraphModel model,
-    const HypergraphNetWeights net_weights, MPI_Comm comm) {
+    const HypergraphNetWeights net_weights, const SInt seed, MPI_Comm comm) {
     switch (model) {
         case HypergraphModel::EDGE:
-            return BuildEdgeModel(graph, xadj, target);
+            return BuildEdgeModel(graph, xadj, target, seed);
 
         case HypergraphModel::NEIGHBORHOOD:
         case HypergraphModel::OPEN_NEIGHBORHOOD:
@@ -332,7 +369,7 @@ Hypergraph Build(
                 net_weights == HypergraphNetWeights::DEGREE);
 
         case HypergraphModel::DUAL:
-            return BuildDualModel(graph, xadj, target, net_weights, comm);
+            return BuildDualModel(graph, xadj, target, net_weights, seed, comm);
 
         case HypergraphModel::NONE:
             break;
@@ -341,8 +378,14 @@ Hypergraph Build(
 }
 } // namespace
 
+SInt HypergraphModelEdgeOwner(const SInt u, const SInt v, const SInt seed) {
+    const SInt lower = std::min(u, v);
+    const SInt upper = std::max(u, v);
+    return (SplitMix64(SplitMix64(seed ^ lower) ^ upper) >> 63) ? upper : lower;
+}
+
 Hypergraph TransformGraphToHypergraph(
-    Graph graph, const HypergraphModel model, const HypergraphNetWeights net_weights, MPI_Comm comm) {
+    Graph graph, const HypergraphModel model, const HypergraphNetWeights net_weights, const SInt seed, MPI_Comm comm) {
     if (model == HypergraphModel::EDGE && net_weights == HypergraphNetWeights::DEGREE) {
         throw std::invalid_argument("degree net weights are not available for the edge hypergraph model");
     }
@@ -353,9 +396,9 @@ Hypergraph TransformGraphToHypergraph(
     const XadjArray xadj = SortAdjacency(graph);
     if (graph.representation == GraphRepresentation::EDGE_LIST) {
         const auto& edges = graph.edges;
-        return Build(graph, xadj, [&edges](const SInt e) { return edges[e].second; }, model, net_weights, comm);
+        return Build(graph, xadj, [&edges](const SInt e) { return edges[e].second; }, model, net_weights, seed, comm);
     }
     const auto& adjncy = graph.adjncy;
-    return Build(graph, xadj, [&adjncy](const SInt e) { return adjncy[e]; }, model, net_weights, comm);
+    return Build(graph, xadj, [&adjncy](const SInt e) { return adjncy[e]; }, model, net_weights, seed, comm);
 }
 } // namespace kagen
