@@ -6,9 +6,11 @@
 #include <mpi.h>
 
 #include <memory>
+#include <optional>
 #include <string>
 
 namespace kagen {
+enum class GraphType { GRAPH, HYPERGRAPH };
 enum ReaderDeficits {
     //! Indicates that the reader has no deficits, i.e., none of the deficits enumerated is applicable.
     NONE = 0,
@@ -79,15 +81,33 @@ public:
     }
 };
 
+/*!
+ * Reader for hypergraph formats. Unlike graphs, hypergraphs distribute vertices and hyperedges independently, so the
+ * reader receives the full input configuration and decides both ranges itself.
+ */
+class HypergraphReader {
+public:
+    virtual ~HypergraphReader() = default;
+
+    //! Read one logical slice independently of other ranks or chunks.
+    virtual Hypergraph Read(const InputGraphConfig& config, PEID rank, PEID size) = 0;
+
+    //! Read collectively on the given communicator; defaults to an independent read of this rank's slice.
+    virtual Hypergraph Read(const InputGraphConfig& config, MPI_Comm comm);
+};
+
 struct GraphInfo {
     GraphInfo() = default;
     GraphInfo(const Graph& graph, MPI_Comm comm);
+    GraphInfo(const Hypergraph& hypergraph, MPI_Comm comm);
     GraphInfo(const GraphInfo& local, MPI_Comm comm);
 
     SInt local_n            = 0;
     SInt local_m            = 0;
     SInt global_n           = 0;
     SInt global_m           = 0;
+    SInt local_pins         = 0;
+    SInt global_pins        = 0;
     SInt offset_n           = 0;
     SInt offset_m           = 0;
     bool has_vertex_weights = false;
@@ -96,7 +116,7 @@ struct GraphInfo {
 
 class GraphWriter {
 public:
-    GraphWriter(const OutputGraphConfig& config, Graph& graph, GraphInfo info, PEID rank, PEID size);
+    GraphWriter(const OutputGraphConfig& config, GraphInfo info, PEID rank, PEID size);
 
     virtual ~GraphWriter() = default;
 
@@ -119,15 +139,6 @@ public:
     virtual bool Write(int pass, const std::string& filename) = 0;
 
 protected:
-    //! Indicates that the writer requires 2D or 3D vertex coordinates (to be called from `Write()`).
-    void RequiresCoordinates() const;
-
-    //! Indicates that the writer requires 2D vertex coordinates (to be called from `Write()`).
-    void Requires2DCoordinates() const;
-
-    //! Indicates that the writer requires 3D vertex coordinates (to be called from `Write()`).
-    void Requires3DCoordinates() const;
-
     //! Indicates that the writer will ignore vertex coordinates if they are present (to be called from `Write()`).
     void IgnoresVertexWeights() const;
 
@@ -137,7 +148,6 @@ protected:
     const OutputGraphConfig& config_;
 
     GraphInfo info_;
-    Graph&    graph_;
     PEID      rank_;
     PEID      size_;
 };
@@ -146,9 +156,9 @@ protected:
  * Default graph writer which performs three passes: writing a file header (only on the root PE in sequential output
  * mode), the contents and a footer (only on the root PE in sequential mode).
  */
-class StandardGraphWriter : public GraphWriter {
+class StandardWriter : public GraphWriter {
 public:
-    StandardGraphWriter(const OutputGraphConfig& config, Graph& graph, GraphInfo info, PEID rank, PEID size);
+    using GraphWriter::GraphWriter;
 
     bool Write(int pass, const std::string& filename) final;
 
@@ -158,6 +168,25 @@ protected:
     virtual bool WriteBody(const std::string& filename) = 0;
 
     virtual void WriteFooter(const std::string& filename);
+
+    virtual bool WritesFooterOnEveryRank() const { return false; }
+};
+
+class StandardGraphWriter : public StandardWriter {
+public:
+    StandardGraphWriter(const OutputGraphConfig& config, Graph& graph, GraphInfo info, PEID rank, PEID size);
+
+protected:
+    Graph& graph_;
+};
+
+class StandardHypergraphWriter : public StandardWriter {
+public:
+    StandardHypergraphWriter(
+        const OutputGraphConfig& config, const Hypergraph& hypergraph, GraphInfo info, PEID rank, PEID size);
+
+protected:
+    const Hypergraph& hypergraph_;
 };
 
 /*!
@@ -175,18 +204,31 @@ public:
      */
     virtual std::vector<std::string> DefaultExtensions() const = 0;
 
-    //! May return `nullptr` if reading the file format is not supported.
-    virtual std::unique_ptr<GraphReader> CreateReader(
-        [[maybe_unused]] const InputGraphConfig& config, [[maybe_unused]] PEID rank, [[maybe_unused]] PEID size) const {
-        return nullptr;
-    }
+    virtual bool CanRead(GraphType) const { return false; }
+    virtual bool CanWrite(GraphType) const { return false; }
 
-    //! May return `nullptr` if writing the file format is not supported.
-    virtual std::unique_ptr<GraphWriter> CreateWriter(
-        [[maybe_unused]] const OutputGraphConfig& config, [[maybe_unused]] Graph& graph,
-        [[maybe_unused]] GraphInfo info, [[maybe_unused]] PEID rank, [[maybe_unused]] PEID size) const {
+    std::unique_ptr<GraphReader> CreateReader(const InputGraphConfig& config, PEID rank, PEID size) const;
+    std::unique_ptr<HypergraphReader>
+    CreateHypergraphReader(const InputGraphConfig& config, PEID rank, PEID size) const;
+    std::unique_ptr<GraphWriter>
+    CreateWriter(const OutputGraphConfig& config, Graph& graph, GraphInfo info, PEID rank, PEID size) const;
+    std::unique_ptr<GraphWriter> CreateWriterForInstance(
+        const OutputGraphConfig& config, GeneratedInstance& instance, GraphInfo info, PEID rank, PEID size) const;
+    std::unique_ptr<GraphWriter> CreateHypergraphWriter(
+        const OutputGraphConfig& config, const Hypergraph& hypergraph, GraphInfo info, PEID rank, PEID size) const;
+
+protected:
+    virtual std::unique_ptr<GraphReader> CreateReaderImpl(const InputGraphConfig&, PEID, PEID) const {
         return nullptr;
     }
+    virtual std::unique_ptr<HypergraphReader> CreateHypergraphReaderImpl(const InputGraphConfig&, PEID, PEID) const {
+        return nullptr;
+    }
+    virtual std::unique_ptr<GraphWriter> CreateWriterImpl(
+        const OutputGraphConfig&, Graph&, GraphInfo, PEID, PEID) const { return nullptr; }
+    virtual std::unique_ptr<GraphWriter> CreateHypergraphWriterImpl(
+        const OutputGraphConfig&, const Hypergraph&, GraphInfo, PEID, PEID) const { return nullptr; }
+
 };
 
 //
@@ -194,8 +236,8 @@ public:
 //
 class NoopWriter : public GraphWriter {
 public:
-    NoopWriter(const OutputGraphConfig& config, Graph& graph, const GraphInfo info, PEID rank, PEID size)
-        : GraphWriter(config, graph, info, rank, size) {}
+    NoopWriter(const OutputGraphConfig& config, const GraphInfo info, PEID rank, PEID size)
+        : GraphWriter(config, info, rank, size) {}
 
     inline bool Write(int, const std::string&) final {
         return false;
@@ -204,14 +246,21 @@ public:
 
 class NoopFactory : public FileFormatFactory {
 public:
+    bool CanWrite(GraphType) const final { return true; }
     std::vector<std::string> DefaultExtensions() const final {
         return {};
     }
 
-    std::unique_ptr<GraphWriter> CreateWriter(
-        const OutputGraphConfig& config, Graph& graph, const GraphInfo info, const PEID rank,
+    std::unique_ptr<GraphWriter> CreateWriterImpl(
+        const OutputGraphConfig& config, Graph&, const GraphInfo info, const PEID rank,
         const PEID size) const final {
-        return std::make_unique<NoopWriter>(config, graph, info, rank, size);
+        return std::make_unique<NoopWriter>(config, info, rank, size);
+    }
+
+    std::unique_ptr<GraphWriter> CreateHypergraphWriterImpl(
+        const OutputGraphConfig& config, const Hypergraph&, const GraphInfo info, const PEID rank,
+        const PEID size) const final {
+        return std::make_unique<NoopWriter>(config, info, rank, size);
     }
 };
 } // namespace kagen

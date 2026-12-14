@@ -19,7 +19,7 @@ inline std::string StripExtension(const std::string& filename) {
 }
 } // namespace
 
-std::unique_ptr<GraphReader> NetDAreFactory::CreateReader(const InputGraphConfig& config, const PEID rank, PEID) const {
+std::unique_ptr<GraphReader> NetDAreFactory::CreateReaderImpl(const InputGraphConfig& config, const PEID rank, PEID) const {
     return std::make_unique<NetDAreReader>(config.filename, rank != 0);
 }
 

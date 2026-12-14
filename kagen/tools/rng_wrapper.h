@@ -8,9 +8,12 @@
 #pragma once
 
 #include "kagen/context.h"
+#include "kagen/generators/generator.h"
 #include "kagen/kagen.h"
 #include "kagen/sampling/methodR.hpp"
 
+#include <algorithm>
+#include <limits>
 #include <random>
 
 namespace kagen {
@@ -45,10 +48,63 @@ public:
         sds.sample(N, n, callback);
     }
 
+    template <typename real_t = double>
+    real_t GenerateUniform(SInt seed, real_t min = 0.0, real_t max = 1.0) {
+        rng_.seed(seed);
+
+        std::uniform_real_distribution<double> dist(min, max);
+
+        return dist(rng_);
+    }
+    void SeedUniformStream(const SInt seed) {
+        rng_.seed(seed);
+    }
+
+    double GenerateUniformDouble(SInt seed) {
+        rng_.seed(seed);
+        return uniform_double_(rng_);
+    }
+
+    double GenerateUniformDoubleStream() {
+        return uniform_double_(rng_);
+    }
+
+    long double GenerateUniformLongDoubleStream() {
+        return uniform_long_double_(rng_);
+    }
+
+    double GenerateCanonicalDoubleStream() {
+        constexpr double scale = 1.0 / 9007199254740992.0; // 2^-53
+
+        const std::uint64_t a = static_cast<std::uint64_t>(rng_()) >> 5; // 27 bits
+        const std::uint64_t b = static_cast<std::uint64_t>(rng_()) >> 6; // 26 bits
+
+        return static_cast<double>((a << 26) | b) * scale;
+    }
+
+    SInt GenerateIntegerStream(const SInt upper_exclusive) {
+        if (upper_exclusive <= 0) {
+            throw ConfigurationError("Invalid integer stream range");
+        }
+
+        std::uniform_int_distribution<SInt> dist(0, upper_exclusive - 1);
+        return dist(rng_);
+    }
+
+    SInt GeneratePoisson(SInt seed, double lambda) {
+        rng_.seed(seed);
+
+        std::poisson_distribution<SInt> poisson(lambda);
+
+        return poisson(rng_);
+    }
+
 private:
     const PGeneratorConfig& config_;
 
     std::mt19937                                         rng_;
+    std::uniform_real_distribution<double>               uniform_double_{0.0, 1.0};
+    std::uniform_real_distribution<long double>          uniform_long_double_{0.0L, 1.0L};
     sampling::hypergeometric_distribution<int_t, double> hyp_;
 };
 

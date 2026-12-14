@@ -18,6 +18,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <stdexcept>
 
 #ifdef KAGEN_XXHASH_FOUND
     #include "kagen/tools/random_permutation.h"
@@ -415,11 +416,44 @@ void EdgeListOnlyGenerator::FinalizeCSR(MPI_Comm comm) {
 }
 
 SInt Generator::GetNumberOfEdges() const {
-    return std::max(graph_.adjncy.size(), graph_.edges.size());
+    // Edges are in exactly one of the two arrays; graph_.representation is only valid after Finalize().
+    return static_cast<SInt>(std::max(graph_.adjncy.size(), graph_.edges.size()));
 }
 
 Graph Generator::Take() {
+    if (IsHypergraph()) {
+        throw std::logic_error("Take() returns graphs only; use TakeInstance() for hypergraph generators");
+    }
     return std::move(graph_);
+}
+
+GeneratedInstance Generator::TakeInstance() {
+    return Take();
+}
+
+GeneratedInstance HypergraphGenerator::TakeInstance() {
+    return std::move(hypergraph_);
+}
+
+SInt HypergraphGenerator::GetNumberOfEdges() const {
+    return hypergraph_.NumberOfLocalHyperedges();
+}
+
+void HypergraphGenerator::GenerateEdgeWeights(EdgeWeightConfig weight_config, MPI_Comm comm) {
+    CreateEdgeWeightGenerator(weight_config, comm, hypergraph_.vertex_range)
+        ->GenerateEdgeWeights(hypergraph_, hypergraph_.hyperedge_weights);
+}
+
+void HypergraphGenerator::GenerateVertexWeights(VertexWeightConfig weight_config, MPI_Comm comm) {
+    CreateVertexWeightGenerator(weight_config, comm)->GenerateVertexWeights(hypergraph_, hypergraph_.vertex_weights);
+}
+
+void HypergraphGenerator::GenerateEdgeList() {
+    GenerateCSR();
+}
+
+void HypergraphGenerator::Reset() {
+    hypergraph_ = Hypergraph{};
 }
 
 Edgelist Generator::TakeNonlocalEdges() {

@@ -67,7 +67,7 @@ bool FreightNetlWriter::WriteBody(const std::string& filename) {
     return false;
 }
 
-std::unique_ptr<GraphWriter> FreightNetlFactory::CreateWriter(
+std::unique_ptr<GraphWriter> FreightNetlFactory::CreateWriterImpl(
     const OutputGraphConfig& config, Graph& graph, const GraphInfo info, const PEID rank, const PEID size) const {
     return std::make_unique<FreightNetlWriter>(config, graph, info, rank, size);
 }
@@ -109,7 +109,7 @@ bool FreightNetlEpWriter::WriteBody(const std::string& filename) {
     return false;
 }
 
-std::unique_ptr<GraphWriter> FreightNetlEpFactory::CreateWriter(
+std::unique_ptr<GraphWriter> FreightNetlEpFactory::CreateWriterImpl(
     const OutputGraphConfig& config, Graph& graph, const GraphInfo info, const PEID rank, const PEID size) const {
     return std::make_unique<FreightNetlEpWriter>(config, graph, info, rank, size);
 }

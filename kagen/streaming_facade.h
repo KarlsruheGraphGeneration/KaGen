@@ -21,7 +21,7 @@ public:
     [[nodiscard]] bool          Continue() const;
 
 private:
-    std::unique_ptr<Generator> CreateGenerator(PEID chunk);
+    std::unique_ptr<Generator> CreateGraphGenerator(PEID chunk);
 
     void     ExchangeNonlocalEdges();
     Edgelist GenerateBadHyperbolicEdges(PEID chunk);

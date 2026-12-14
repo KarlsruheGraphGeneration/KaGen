@@ -12,9 +12,12 @@
 #include "kagen/generators/geometric/rgg.h"
 
 namespace kagen {
-class RGG2D : public Geometric2D, RGG {
+class RGG2D : public Geometric2D, RGG, private EdgeListOnlyGenerator {
 public:
     RGG2D(const PGeneratorConfig& config, PEID rank, PEID size);
+
+protected:
+    void GenerateEdgeList() override;
 
 private:
     LPFloat target_r_;

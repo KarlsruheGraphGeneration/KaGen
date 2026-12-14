@@ -63,7 +63,7 @@ bool Has32BitEdgeWeights(const SInt version) {
 
 ParhipWriter::ParhipWriter(
     const OutputGraphConfig& config, Graph& graph, const GraphInfo info, const PEID rank, const PEID size)
-    : GraphWriter(config, graph, info, rank, size) {}
+    : GraphWriter(config, info, rank, size), graph_(graph) {}
 
 void ParhipWriter::WriteHeader(const std::string& filename) {
     // Header
@@ -445,11 +445,11 @@ SInt ParhipReader::FindNodeByEdge(const SInt edge) {
     return high.first;
 }
 
-std::unique_ptr<GraphReader> ParhipFactory::CreateReader(const InputGraphConfig& config, PEID, PEID) const {
+std::unique_ptr<GraphReader> ParhipFactory::CreateReaderImpl(const InputGraphConfig& config, PEID, PEID) const {
     return std::make_unique<ParhipReader>(config);
 }
 
-std::unique_ptr<GraphWriter> ParhipFactory::CreateWriter(
+std::unique_ptr<GraphWriter> ParhipFactory::CreateWriterImpl(
     const OutputGraphConfig& config, Graph& graph, const GraphInfo info, const PEID rank, const PEID size) const {
     return std::make_unique<ParhipWriter>(config, graph, info, rank, size);
 }

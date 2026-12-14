@@ -1,6 +1,7 @@
 #include "kagen/io/hmetis.h"
 
 #include "kagen/io/buffered_writer.h"
+#include "kagen/io/hmetis_hypergraph.h"
 
 #include <unordered_map>
 
@@ -10,6 +11,11 @@ HmetisWriter::HmetisWriter(
     const PEID size)
     : StandardGraphWriter(config, graph, info, rank, size),
       directed_(directed) {}
+
+std::unique_ptr<HypergraphReader>
+HmetisFactory::CreateHypergraphReaderImpl(const InputGraphConfig& config, PEID, PEID) const {
+    return std::make_unique<HmetisHypergraphReader>(config.filename);
+}
 
 void HmetisWriter::WriteHeader(const std::string& filename, const SInt n, const SInt m) {
     BufferedTextOutput<> out(tag::append, filename);
@@ -55,12 +61,18 @@ void HmetisWriter::WriteFooter(const std::string& filename) {
     }
 }
 
-std::unique_ptr<GraphWriter> HmetisFactory::CreateWriter(
+std::unique_ptr<GraphWriter> HmetisFactory::CreateWriterImpl(
     const OutputGraphConfig& config, Graph& graph, const GraphInfo info, const PEID rank, const PEID size) const {
     return std::make_unique<HmetisWriter>(false, config, graph, info, rank, size);
 }
 
-std::unique_ptr<GraphWriter> DirectedHmetisFactory::CreateWriter(
+std::unique_ptr<GraphWriter> HmetisFactory::CreateHypergraphWriterImpl(
+    const OutputGraphConfig& config, const Hypergraph& hypergraph, const GraphInfo info, const PEID rank,
+    const PEID size) const {
+    return std::make_unique<HmetisHypergraphWriter>(config, hypergraph, info, rank, size);
+}
+
+std::unique_ptr<GraphWriter> DirectedHmetisFactory::CreateWriterImpl(
     const OutputGraphConfig& config, Graph& graph, const GraphInfo info, const PEID rank, const PEID size) const {
     return std::make_unique<HmetisWriter>(true, config, graph, info, rank, size);
 }
@@ -120,7 +132,7 @@ bool HmetisEpWriter::WriteBody(const std::string& filename) {
 
     return false;
 }
-std::unique_ptr<GraphWriter> HmetisEpFactory::CreateWriter(
+std::unique_ptr<GraphWriter> HmetisEpFactory::CreateWriterImpl(
     const OutputGraphConfig& config, Graph& graph, const GraphInfo info, const PEID rank, const PEID size) const {
     return std::make_unique<HmetisEpWriter>(config, graph, info, rank, size);
 }

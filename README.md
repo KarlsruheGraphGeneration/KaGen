@@ -192,12 +192,13 @@ To view the options of a specific graph generator, use:
 ```
 
 By default, the generated graph is written to a single file `out` (`-o` option) in DIMACS edge list format (`-f` option).
+Hypergraph generators default to hMetis output; explicitly selecting a graph-only format for a hypergraph is an error.
 Other output formats include:
 
 - `-f edgelist`: DIMACS edge list format (default)
 - `-f binary-edgelist`: DIMACS binary edge list format, use `--32` to write the file with 32 bit data types 
 - `-f metis`: Metis graph format
-- `-f hmetis`: hMetis hypergraph format; **note:** KaGen still generates a graph, i.e., every hyperedge will contain two pins
+- `-f hmetis`: hMetis hypergraph format; graph generators write two-pin hyperedges, while hypergraph generators write their native incidence
 - `-f dot`: GraphViz dot file (add `-C` to include vertex coordinates for 2D graph generators)
 - `-f coordinates`: Text file containing vertex coordinates 
 - `-f parhip`: Binary graph format used by [ParHIP](https://github.com/KaHIP/KaHIP)
@@ -211,6 +212,23 @@ Experimental output formats include:
 
 One graph can be stored in multiple formats by passing the `-f` repeatedly, e.g., `-o out -f metis -f coordinates` will write two files `out.metis` and `out.xyz`.
 If you want each PE to write its edges to a seperate file, use the `--distributed-output` flag.
+
+### Hypergraph Models of Graphs
+
+A generated (or loaded) undirected graph can be transformed into a hypergraph model with `--hypergraph-model=<model>` (option string: `hypergraph_model=<model>`).
+The result is a hypergraph, written in a hypergraph format (default: `hmetis`) or returned by `KaGen::GenerateHypergraphFromOptionString()`.
+
+- `edge`: one two-pin net `{u, v}` per edge; the cut equals the edge cut of the graph
+- `neighborhood`: one net `{v} + N(v)` per vertex `v` (column-net model); connectivity - 1 equals the communication volume of SpMV / halo exchange
+- `open-neighborhood`: one net `N(v)` per non-isolated vertex `v`
+- `dual`: one hypervertex per edge `{u, v}`, one net per non-isolated vertex containing its incident edges; a hypergraph partition is an edge partition of the graph
+
+Net weights are selected with `--hypergraph-net-weights=<default|unit|degree>`: by default, the edge model uses edge weights, the dual model uses vertex weights and the neighborhood models are unweighted; `degree` weights the net of `v` by `deg(v)`.
+Vertex weights are kept (dual model: edge weights become hypervertex weights). Self-loops are ignored.
+In the edge and dual models, each edge is owned by one of its endpoints, chosen by a hash of the edge and `--seed`; the owner's PE stores its net (edge model) or hypervertex (dual model).
+This balances the nets, hypervertices and communication even if the vertex IDs are unfavorable (e.g., high-degree vertices first), and the resulting hypergraph does not depend on the number of PEs.
+Only the dual model communicates: one ID per edge between vertices on different PEs.
+Hypergraph models require in-memory generation.
 
 ## Using the KaGen Library
 
@@ -238,10 +256,12 @@ target_link_libraries(<your-target> PUBLIC KaGen::KaGen)
 Examples on how to use the C and C++ interfaces are available in the `examples/` directory.
 The examples given below only show the C++ interface.
 
-**Note**: Instead of calling the library functions listed below, you can also use `KaGen::GenerateFromOptionString()` 
-to pass the generator options as a string (documentation is available in `kagen/kagen.h`).
+Pass an option string to `KaGen::GenerateFromOptionString()` to generate a graph, or to
+`KaGen::GenerateHypergraphFromOptionString()` to generate a hypergraph.
+Each throws a `kagen::ConfigurationError` if the option string selects a generator of the other kind.
 
-The library functions return the generated graph as an instance of type `kagen::Graph`. 
+Graph-only library functions return a `kagen::Graph`; hypergraph-only functions return a
+`kagen::Hypergraph` with native incidence, including compact pin ranges.
 By default, the graph is represented as an edge list, i.e., a vector `kagen::Graph::edges[]` containing pairs of vertices.
 To generate a graph in compressed sparse row (CSR) format, call `kagen::KaGen::UseCSRRepresentation()` before generating the graph. 
 Then, access the graph via `kagen::Graph::xadj[]` and `kagen::Graph::adjncy[]`.

@@ -14,5 +14,8 @@ public:
     void GenerateVertexWeights(const VertexRange&, const XadjArray&, const AdjncyArray&, VertexWeights& weights) final {
         weights.clear();
     }
+    void GenerateVertexWeights(const Hypergraph&, VertexWeights& weights) final {
+        weights.clear();
+    }
 };
 } // namespace kagen

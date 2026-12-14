@@ -10,6 +10,7 @@
 
 #include "kagen/context.h"
 #include "kagen/generators/generator.h"
+#include "kagen/generators/geometric/geometric_util.h"
 #include "kagen/kagen.h"
 #include "kagen/sampling/hash.hpp"
 #include "kagen/tools/hash_map.h"
@@ -17,20 +18,15 @@
 #include "kagen/tools/rng_wrapper.h"
 
 #include "libmorton/morton2D.h"
+#include <algorithm>
+#include <chrono>
+#include <fstream>
 #include <tuple>
 #include <vector>
-#include <algorithm>
 
 namespace kagen {
-class Geometric2D : public virtual Generator, private EdgeListOnlyGenerator {
+class Geometric2D : public virtual Generator {
 public:
-    // n, x_off, y_off, generated, offset
-    using Chunk = std::tuple<SInt, LPFloat, LPFloat, bool, SInt>;
-    // n, x_off, y_off, generated, offset
-    using Cell = std::tuple<SInt, LPFloat, LPFloat, bool, SInt>;
-    // x, y, id
-    using Vertex = std::tuple<LPFloat, LPFloat, SInt>;
-
     Geometric2D(const PGeneratorConfig& config, const PEID rank, const PEID size)
         : config_(config),
           rank_(rank),
@@ -41,18 +37,28 @@ public:
     }
 
 protected:
-    void GenerateEdgeList() final {
+    void GenerateGeometry(VertexRange& vertex_range, Coordinates& coordinates) {
+        vertex_gen_start_ = std::chrono::steady_clock::now();
         // Generate per PE point distribution
-        for (SInt i = local_chunk_start_; i < local_chunk_end_; ++i)
+        for (SInt i = local_chunk_start_; i < local_chunk_end_; ++i) {
             ComputeChunk(i);
+        }
 
         // Generate local chunks and edges
-        for (SInt i = local_chunk_start_; i < local_chunk_end_; ++i)
+        for (SInt i = local_chunk_start_; i < local_chunk_end_; ++i) {
             GenerateChunk(i);
+        }
 
-        SetVertexRange(start_node_, start_node_ + num_nodes_);
+        vertex_range = {start_node_, start_node_ + num_nodes_};
         if (config_.coordinates) {
-            CollectCoordinates();
+            CollectCoordinates(coordinates);
+        }
+        if (config_.debug) {
+            std::ofstream out(config_.output_graph.filename + "_vertex_ranges_rank_" + std::to_string(rank_) + ".csv");
+
+            out << "pe,vertex_from,vertex_to,chunk_from,chunk_to\n";
+            out << rank_ << "," << start_node_ << "," << start_node_ + num_nodes_ << "," << local_chunk_start_ << ","
+                << local_chunk_end_ << "\n";
         }
     }
 
@@ -75,6 +81,9 @@ protected:
     HashMap<SInt, Chunk>               chunks_;
     HashMap<SInt, Cell>                cells_;
     HashMap<SInt, std::vector<Vertex>> vertices_;
+
+    // Debugging
+    std::chrono::steady_clock::time_point vertex_gen_start_;
 
     void InitDatastructures() {
         // Chunk distribution
@@ -110,15 +119,13 @@ protected:
         // Stop if no nodes remain
         if (n <= 0 || n > config_.n) {
             if (IsLocalChunk(chunk_id)) {
-                if (start_node_ > offset) {
-                    start_node_ = offset;
-                }
+                start_node_ = std::min(start_node_, offset);
             }
 
             return;
         }
-
-        SInt chunk_row, chunk_column;
+        SInt chunk_row;
+        SInt chunk_column;
         Decode(chunk_id, chunk_column, chunk_row);
 
         SInt chunk_start = Encode(chunk_start_column, chunk_start_row);
@@ -180,9 +187,19 @@ protected:
         Decode(chunk_id, chunk_column, chunk_row);
         // Generate local cells and fill
         GenerateCells(chunk_id);
-        for (SInt i = 0; i < cells_per_chunk_; ++i)
+        for (SInt i = 0; i < cells_per_chunk_; ++i) {
             GenerateVertices(chunk_id, i, true);
+        }
         // Generate edges and vertices on demand
+
+        const auto vertex_gen_end = std::chrono::steady_clock::now();
+
+        const double duration_s = std::chrono::duration<double>(vertex_gen_end - vertex_gen_start_).count();
+
+        if (config_.debug) {
+            std::cout << "Vertex Generation took: " << std::fixed << std::setprecision(3) << duration_s << " seconds\n";
+        }
+
         GenerateEdges(chunk_row, chunk_column);
     }
 
@@ -205,8 +222,8 @@ protected:
         LPFloat cell_area  = cell_size_ * cell_size_;
 
         for (SInt i = 0; i < cells_per_chunk_; ++i) {
-            seed                  = config_.seed + chunk_id * cells_per_chunk_ + i + total_chunks_ * cells_per_chunk_;
-            SInt    h             = sampling::Spooky::hash(seed);
+            seed   = config_.seed + chunk_id * cells_per_chunk_ + i + total_chunks_ * cells_per_chunk_;
+            SInt h = sampling::Spooky::hash(seed);
             // due to potential floating point inaccuracies clamp probability
             SInt    cell_vertices = rng_.GenerateBinomial(h, n, std::clamp(cell_area / total_area, 0.0, 1.0));
             LPFloat cell_start_x  = std::get<1>(chunk) + (i / cells_per_dim_) * cell_size_;
@@ -263,13 +280,13 @@ protected:
         std::get<3>(cell) = true;
     }
 
-    inline void CollectCoordinates() {
+    inline void CollectCoordinates(Coordinates& coordinates) {
         for (SInt chunk_id = local_chunk_start_; chunk_id < local_chunk_end_; chunk_id++) {
             for (SInt i = 0; i < cells_per_chunk_; ++i) {
                 auto& cell_vertices = vertices_[ComputeGlobalCellId(chunk_id, i)];
                 for (auto& vertex: cell_vertices) {
                     auto& [x, y, id] = vertex;
-                    PushCoordinate(x, y);
+                    coordinates.first.emplace_back(x, y);
                 }
             }
         }

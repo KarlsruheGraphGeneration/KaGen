@@ -21,6 +21,14 @@ public:
         GenerateEdgeWeightsImpl(edge_range, weights);
     }
 
+    void GenerateEdgeWeights(const Hypergraph& hypergraph, EdgeWeights& weights) final {
+        const SInt num_hyperedges = hypergraph.NumberOfLocalHyperedges();
+        weights.resize(num_hyperedges);
+        for (SInt e = 0; e < num_hyperedges; ++e) {
+            weights[e] = static_cast<Derived*>(this)->GenerateHyperedgeWeight(hypergraph, e);
+        }
+    }
+
 private:
     VertexRange vertex_range_;
 

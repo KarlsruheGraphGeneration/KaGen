@@ -211,6 +211,10 @@ bool RGG2D::IsAdjacentCell(const SInt chunk_id, const SInt cell_id) {
     return false;
 }
 
+void RGG2D::GenerateEdgeList() {
+    GenerateGeometry(graph_.vertex_range, graph_.coordinates);
+}
+
 inline SInt RGG2D::EncodeCell(const SInt x, const SInt y) const {
     return x + y * cells_per_dim_;
 }

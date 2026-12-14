@@ -34,4 +34,7 @@ void UniformRandomVertexWeightGenerator::GenerateVertexWeights(
     const VertexRange& vertex_range, const XadjArray&, const AdjncyArray&, VertexWeights& weights) {
     GenerateRandomWeights(config_, vertex_range, comm_, weights);
 }
+void UniformRandomVertexWeightGenerator::GenerateVertexWeights(const Hypergraph& hypergraph, VertexWeights& weights) {
+    GenerateRandomWeights(config_, hypergraph.vertex_range, comm_, weights);
+}
 } // namespace kagen

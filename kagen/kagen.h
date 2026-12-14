@@ -11,6 +11,7 @@
     #include <tuple>
     #include <type_traits>
     #include <unordered_map>
+    #include <unordered_set>
     #include <utility>
     #include <vector>
 #endif
@@ -43,6 +44,7 @@ std::string BuildDescription();
 // C++ interface
 #ifdef __cplusplus
 namespace kagen {
+
 using SInt          = unsigned long long;
 using SSInt         = long long;
 using Edgelist      = std::vector<std::pair<SInt, SInt>>;
@@ -58,6 +60,25 @@ using VertexWeights = std::vector<SSInt>;
 using EdgeWeights   = std::vector<SSInt>;
 using XadjArray     = std::vector<SInt>;
 using AdjncyArray   = std::vector<SInt>;
+
+struct PinRange {
+    SInt begin; // inclusive
+    SInt end;   // exclusive
+};
+
+struct HyperedgeRef {
+    SInt pin_begin;
+    SInt pin_end;
+
+    SInt range_begin;
+    SInt range_end;
+};
+
+using HyperedgeOffsets      = std::vector<SInt>;
+using HyperedgePins         = std::vector<SInt>;
+using HyperedgeRanges       = std::vector<PinRange>;
+using HyperedgeRangeOffsets = std::vector<SInt>;
+
 } // namespace kagen
 #endif
 
@@ -92,6 +113,7 @@ enum class FileFormat {
     FREIGHT_NETL_EP,
     WEIGHTED_BINARY_EDGE_LIST,
     NETD_ARE,
+    ZOLTAN,
 };
 
 std::unordered_map<std::string, FileFormat> GetOutputFormatMap();
@@ -107,6 +129,11 @@ enum class GeneratorType {
     GNP_UNDIRECTED,
     RGG_2D,
     RGG_3D,
+    HRGG_2D,
+    H_RHG,
+    H_GNM,
+    H_GNP,
+    CIGAM,
     RDG_2D,
     RDG_3D,
     GRID_2D,
@@ -148,10 +175,7 @@ std::unordered_map<std::string, ImageMeshWeightModel> GetImageMeshWeightModelMap
 
 std::ostream& operator<<(std::ostream& out, ImageMeshWeightModel weight_model);
 
-enum class GraphRepresentation {
-    EDGE_LIST,
-    CSR,
-};
+enum class GraphRepresentation { EDGE_LIST, CSR };
 
 std::unordered_map<std::string, GraphRepresentation> GetGraphRepresentationMap();
 
@@ -175,6 +199,10 @@ enum class GraphDistribution {
 
 std::unordered_map<std::string, GraphDistribution> GetGraphDistributionMap();
 
+//! Hypergraph input distributes hyperedges and vertices independently.
+enum class HypergraphEdgeDistribution { BALANCE_EDGES, BALANCE_PINS };
+enum class HypergraphVertexDistribution { BALANCE_VERTICES, BALANCE_DEGREES };
+
 std::ostream& operator<<(std::ostream& out, GraphDistribution distribution);
 
 enum class EdgeWeightGeneratorType {
@@ -194,6 +222,30 @@ enum class VertexWeightGeneratorType { DEFAULT, VOIDING, UNIFORM_RANDOM };
 std::unordered_map<std::string, VertexWeightGeneratorType> GetVertexWeightGeneratorTypeMap();
 
 std::ostream& operator<<(std::ostream& out, VertexWeightGeneratorType generator);
+
+//! Hypergraph model a generated (undirected) graph is transformed into.
+enum class HypergraphModel {
+    NONE,              //!< Keep the graph.
+    EDGE,              //!< One two-pin net {u, v} per edge.
+    NEIGHBORHOOD,      //!< One net {v} + N(v) per vertex v (column-net model).
+    OPEN_NEIGHBORHOOD, //!< One net N(v) per non-isolated vertex v.
+    DUAL,              //!< One hypervertex per edge, one net per non-isolated vertex v (edge partitioning).
+};
+
+std::unordered_map<std::string, HypergraphModel> GetHypergraphModelMap();
+
+std::ostream& operator<<(std::ostream& out, HypergraphModel model);
+
+//! Net weights of a hypergraph model.
+enum class HypergraphNetWeights {
+    DEFAULT, //!< Edge model: edge weights; dual model: vertex weights; neighborhood models: unweighted.
+    UNIT,    //!< Unweighted nets.
+    DEGREE,  //!< Net of vertex v has weight deg(v) (not for the edge model).
+};
+
+std::unordered_map<std::string, HypergraphNetWeights> GetHypergraphNetWeightsMap();
+
+std::ostream& operator<<(std::ostream& out, HypergraphNetWeights net_weights);
 
 enum class StreamingMode {
     ALL,
@@ -377,6 +429,37 @@ private:
     }
 };
 
+struct Hypergraph {
+    VertexRange    vertex_range{};
+    VertexWeights  vertex_weights;
+    Coordinates    coordinates;
+
+    HyperedgeOffsets      hyperedge_offsets{0};
+    HyperedgePins         hyperedge_pins;
+    HyperedgeRangeOffsets hyperedge_range_offsets;
+    HyperedgeRanges       hyperedge_ranges;
+    EdgeWeights           hyperedge_weights;
+
+    SInt NumberOfLocalVertices() const {
+        return vertex_range.second - vertex_range.first;
+    }
+
+    SInt NumberOfLocalHyperedges() const {
+        const auto num_offsets = std::max(hyperedge_offsets.size(), hyperedge_range_offsets.size());
+        return num_offsets == 0 ? 0 : static_cast<SInt>(num_offsets - 1);
+    }
+
+    SInt NumberOfLocalPins() const {
+        SInt num_pins = static_cast<SInt>(hyperedge_pins.size());
+
+        for (const auto& range: hyperedge_ranges) {
+            num_pins += range.end - range.begin;
+        }
+
+        return num_pins;
+    }
+};
+
 class KaGen {
 public:
     KaGen(MPI_Comm comm);
@@ -392,6 +475,8 @@ public:
     /*!
      * Sets the seed for the random number generator (Default: 0).
      * Must be the same on all PEs.
+     * Reproducibility also depends on the generator configuration and MPI process count;
+     * the same seed does not guarantee the same global instance with a different process count.
      * @param seed Seed for random number generation.
      */
     void SetSeed(int seed);
@@ -495,6 +580,7 @@ public:
      * - ba
      * - kronecker
      * - rmat
+     * - h_gnm, h_gnp, hyper_rgg2d, hyper_hyperbolic, cigam (hypergraphs)
      *
      * Use the following keys to specify generator properties:
      * - n=<SInt>             -- number of nodes
@@ -518,12 +604,27 @@ public:
      * - coordinates          -- generate coordinates (only for geometric graph generators)
      *
      * Depending on the selected generator type, some options are mandatory, some are optional and some are ignored.
+     * Hypergraph options also include size bounds/distributions, comma-separated lists,
+     * expected budgets, radius controls and CIGAM model parameters.
+     * Hypergraphs store incidence in dedicated pin and range arrays.
+     * `validate` enables collective structural validation and model-specific duplicate checks.
      * The following example generates a RGG2D graph with 100 nodes and 200 edges: `rgg2d;n=100;m=200`.
+     *
+     * Hypergraph generators are rejected with a ConfigurationError; use GenerateHypergraphFromOptionString() for those.
      *
      * @type options Options string with key=value pairs.
      * @return The generated graph.
      */
     Graph GenerateFromOptionString(const std::string& options);
+
+    /*!
+     * Generate a hypergraph from an options string; see GenerateFromOptionString() for the format.
+     * Graph generators are rejected with a ConfigurationError.
+     *
+     * @type options Options string with key=value pairs.
+     * @return The generated hypergraph.
+     */
+    Hypergraph GenerateHypergraphFromOptionString(const std::string& options);
 
     Graph GenerateDirectedGNM(SInt n, SInt m, bool self_loops = false);
 
@@ -544,6 +645,8 @@ public:
     Graph GenerateRGG3D_NM(SInt n, SInt m, bool coordinates = false);
 
     Graph GenerateRGG3D_MR(SInt m, LPFloat r, bool coordinates = false);
+
+    Hypergraph GenerateHRGG2D(const SInt n, const LPFloat r, const bool coordinates);
 
     Graph GenerateRDG2D(SInt n, bool periodic, bool coordinates = false);
 
@@ -585,6 +688,18 @@ public:
     Graph GenerateRMAT(SInt n, SInt m, LPFloat a, LPFloat b, LPFloat c, bool directed = false, bool self_loops = false);
 
     Graph ReadFromFile(std::string const& filename, const FileFormat format, const GraphDistribution distribution);
+
+    /*!
+     * Read a hypergraph file collectively on this object's communicator.
+     *
+     * `distribution` selects root-only, explicit or balanced input; for balanced input, hyperedges and vertices are
+     * distributed independently according to `hyperedge_distribution` and `hypervertex_distribution`.
+     */
+    Hypergraph ReadHypergraphFromFile(
+        std::string const& filename, FileFormat format,
+        GraphDistribution            distribution             = GraphDistribution::BALANCE_VERTICES,
+        HypergraphEdgeDistribution   hyperedge_distribution   = HypergraphEdgeDistribution::BALANCE_EDGES,
+        HypergraphVertexDistribution hypervertex_distribution = HypergraphVertexDistribution::BALANCE_VERTICES);
 
 private:
     void SetDefaults();

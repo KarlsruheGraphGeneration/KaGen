@@ -15,6 +15,7 @@ public:
     void GenerateVertexWeights(
         const VertexRange& vertex_range, const XadjArray& xadj, const AdjncyArray& adjncy,
         VertexWeights& weights) final;
+    void GenerateVertexWeights(const Hypergraph& hypergraph, VertexWeights& weights) final;
 
 private:
     const VertexWeightConfig config_;
