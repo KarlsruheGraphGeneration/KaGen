@@ -288,11 +288,6 @@ private:
     // ===== Coverage estimation =====
     Double AllowedHalfAngleAtRadius(Double query_r, Double query_cosh, Double query_sinh) const;
 
-    // ===== Angular / distance helpers =====
-    Double MinAngularDistanceToInterval(Double phi, Double min_phi, Double max_phi) const;
-
-    Double CoshDistanceWithDelta(Double query_r, Double delta_phi) const;
-
     // ===== Approx Partial-Cell Sampling =====
     struct PartialCellSampleInfo {
         SInt global_cell_id;
@@ -374,10 +369,7 @@ private:
     Double                          center_sin_phi_{};
     Double                          center_phi_{};
     Double                          center_r_{};
-    Double                          center_x_{};
-    Double                          center_y_{};
     Vertex                          center_vertex_{};
-    Double                          center_gamma_{};
 
     mutable std::unordered_set<SInt>                                            floyd_scratch_;
     mutable std::vector<Double>                                                 current_annulus_half_angle_;

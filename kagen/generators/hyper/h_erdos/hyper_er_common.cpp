@@ -75,37 +75,6 @@ long double SortedUniformOrderStatistics::Descending(const SInt position) const 
     return Ascending(count_ - 1 - position);
 }
 
-std::vector<SInt>
-DeterministicRankCounts(const SInt m, const std::vector<long double>& mass, const long double total_mass) {
-    const SInt p = static_cast<SInt>(mass.size());
-
-    std::vector<SInt>                         counts(p, 0);
-    std::vector<std::pair<long double, SInt>> fractional;
-
-    SInt assigned = 0;
-
-    for (SInt rank = 0; rank < p; ++rank) {
-        const long double exact = static_cast<long double>(m) * mass[rank] / total_mass;
-
-        const SInt base = static_cast<SInt>(std::floor(exact));
-
-        counts[rank] = base;
-        assigned += base;
-
-        fractional.emplace_back(exact - static_cast<long double>(base), rank);
-    }
-
-    std::sort(fractional.begin(), fractional.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
-
-    const SInt remaining = m - assigned;
-
-    for (SInt i = 0; i < remaining; ++i) {
-        ++counts[fractional[i].second];
-    }
-
-    return counts;
-}
-
 long double LogBinomialApprox(const SInt n, const SInt k) {
     if (k > n) {
         return -std::numeric_limits<long double>::infinity();
@@ -125,22 +94,6 @@ long double LogDifferenceOfExponentials(const long double log_larger, const long
     }
 
     return log_larger + std::log1pl(-expl(log_smaller - log_larger));
-}
-
-long double MinRangeMassApprox(const SInt begin, const SInt end, const SInt n, const SInt k) {
-    if (begin >= end) {
-        return 0.0L;
-    }
-
-    const long double log_total = LogBinomialApprox(n, k);
-    const long double log_a     = LogBinomialApprox(n - begin, k);
-
-    const long double log_b =
-        (n - end >= k) ? LogBinomialApprox(n - end, k) : -std::numeric_limits<long double>::infinity();
-
-    const long double log_mass = LogDifferenceOfExponentials(log_a, log_b);
-
-    return expl(log_mass - log_total);
 }
 
 SInt FindMinBoundaryByMass(const SInt n, const SInt k, const SInt rank, const SInt size) {
@@ -316,24 +269,6 @@ MinRangeMassApproxCached(const SInt begin, const SInt end, const SInt n, const S
     return expl(log_mass - log_total);
 }
 
-bool MinRangeMassDefinitelyExceedsSInt(const SInt begin, const SInt end, const SInt n, const SInt k) {
-    if (begin >= end) {
-        return false;
-    }
-
-    LogBinomCache cache(k);
-
-    const long double log_total = std::log(static_cast<long double>(std::numeric_limits<SInt>::max()));
-
-    const long double log_a = cache.Get(n - begin, k);
-
-    const long double log_b = (n - end >= k) ? cache.Get(n - end, k) : -std::numeric_limits<long double>::infinity();
-
-    const long double log_mass = LogDifferenceOfExponentials(log_a, log_b);
-
-    return log_mass > log_total;
-}
-
 long double LogAdd(long double a, long double b) {
     if (a == -std::numeric_limits<long double>::infinity()) {
         return b;
@@ -455,68 +390,6 @@ std::vector<double> ReadNumericLines(const std::string& filename, const std::str
     }
 
     return values;
-}
-
-SInt MersenneUniformSIntBelow(const SInt upper, Mersenne& mersenne) {
-    if (upper == 0) {
-        throw ConfigurationError("MersenneUniformSIntBelow requires upper > 0");
-    }
-
-    const auto bound = static_cast<std::uint64_t>(upper);
-
-    const std::uint64_t threshold = static_cast<std::uint64_t>(-bound) % bound;
-
-    while (true) {
-        const std::uint64_t value =
-            static_cast<std::uint64_t>(mersenne.BRandom()) | (static_cast<std::uint64_t>(mersenne.BRandom()) << 32);
-
-        if (value >= threshold) {
-            return static_cast<SInt>(value % bound);
-        }
-    }
-}
-
-/**
-    Returns exact C(n, k) if it fits in SInt, else std::nullopt
-*/
-std::optional<SInt> TryBinomialSInt(SInt n, SInt k) {
-    if (k > n) {
-        return SInt{0};
-    }
-
-    k = std::min(k, n - k);
-
-    UInt128       result = 1;
-    const UInt128 limit  = std::numeric_limits<SInt>::max();
-
-    for (SInt i = 1; i <= k; ++i) {
-        UInt128 numerator   = n - k + i;
-        UInt128 denominator = i;
-
-        const auto g1 = std::gcd(static_cast<std::uint64_t>(numerator), static_cast<std::uint64_t>(denominator));
-
-        numerator /= g1;
-        denominator /= g1;
-
-        const auto g2 =
-            std::gcd(static_cast<std::uint64_t>(result % denominator), static_cast<std::uint64_t>(denominator));
-
-        result /= g2;
-        denominator /= g2;
-
-        if (numerator != 0 && result > limit / numerator) {
-            return std::nullopt;
-        }
-
-        result *= numerator;
-        result /= denominator;
-
-        if (result > limit) {
-            return std::nullopt;
-        }
-    }
-
-    return static_cast<SInt>(result);
 }
 
 ExactFixedCountHyperedgeGenerator::ExactFixedCountHyperedgeGenerator(

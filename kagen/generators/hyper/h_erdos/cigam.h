@@ -55,8 +55,6 @@ private:
     void                  InitProbabilityConstants();
     std::pair<SInt, SInt> LayerEndpointRange(SInt i, SInt layer) const;
     std::vector<SInt>     HyperedgeSizes() const;
-    std::vector<double>   BuildDominantMassPrefix(SInt k, SInt layer) const;
-    SInt                  FindDominantBoundaryInPrefix(const std::vector<double>& prefix, PEID rank, PEID size) const;
     void                  GenerateApproxCSR();
     void                  GenerateExactCSR();
 
@@ -69,10 +67,6 @@ private:
 
     SInt NumLayers() const {
         return static_cast<SInt>(config_.cigam_c.size());
-    }
-
-    std::size_t PrefixIndex(const std::size_t k_idx, const SInt layer) const {
-        return (k_idx * NumLayers()) + layer;
     }
 
     // Position i is zero-based and ordered by decreasing prestige.
@@ -114,7 +108,6 @@ private:
     std::vector<long double>              log_c_;
     std::unordered_map<SInt, long double> log_size_weight_;
     std::unordered_map<SInt, long double> log_mass_by_size_;
-    std::vector<std::vector<double>>      dominant_mass_prefix_;
     std::vector<SInt>                     cigam_sizes_;
     std::vector<long double>              dominant_exponent_;
 

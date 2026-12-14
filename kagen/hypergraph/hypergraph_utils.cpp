@@ -71,24 +71,6 @@ double SampleHyperedgeRadiusFromUniform(
     return sampled;
 }
 
-/**
- * Performs checks to make sure that config is valid in terms of radius data.
- */
-bool RandomRadiusChecks(PGeneratorConfig& config) {
-    if (config.random_radius) {
-        if (config.min_hyperedge_radius <= 0.0 || config.max_hyperedge_radius <= 0.0
-            || config.hyperedge_radius_exponent <= 0.0) {
-            throw ConfigurationError("non-constant hyperball radii require min radius, max radius and exponent > 0");
-        }
-        if (config.min_hyperedge_radius > config.max_hyperedge_radius) {
-            throw ConfigurationError("min hyperedge radius must not exceed max hyperedge radius");
-        }
-    } else if (config.r <= 0) {
-        throw ConfigurationError("hyperbolic hypergraph generator requires hyperedge radius > 0");
-    }
-    return true;
-}
-
 PinRange getRandomPinRange(
     const SInt target_cell_size, const SInt range_size, const SInt target_cell_offset, Mersenne& mersenne) {
     if (range_size > target_cell_size) {
@@ -706,10 +688,6 @@ double EuclideanRadiusForExpectedHyperedgeSize(const SInt expected_size, const S
     }
 
     return std::sqrt(static_cast<double>(expected_size) / (M_PI * static_cast<double>(num_vertices)));
-}
-
-double ExpectedHyperedgeSizeForEuclideanRadius(const double radius, const SInt num_vertices) {
-    return (static_cast<double>(num_vertices) * M_PI * radius * radius);
 }
 
 } // namespace kagen

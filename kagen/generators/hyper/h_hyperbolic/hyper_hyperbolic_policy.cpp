@@ -244,9 +244,6 @@ void HyperbolicGeometryPolicy<Double>::CacheQueryState(const Center& center, con
 
     const Double center_pdm_radius = std::sqrt(Double{1.0} - (Double{1.0} / center_inv_len));
 
-    center_x_ = center_pdm_radius * center_sin_phi_;
-    center_y_ = center_pdm_radius * center_cos_phi_;
-
     center_vertex_ = Vertex{
         center.phi,
         center.r,
@@ -258,8 +255,6 @@ void HyperbolicGeometryPolicy<Double>::CacheQueryState(const Center& center, con
         center_sinh_r_,
         center_cos_phi_,
         center_sin_phi_};
-
-    center_gamma_ = center_inv_len;
 
     ball_ = poincare_geometry::MakeBall(center.r, center.phi, radius);
 }
@@ -399,21 +394,6 @@ Double HyperbolicGeometryPolicy<Double>::AllowedHalfAngleAtRadius(
 }
 
 // ===== Angular / distance helpers =====
-
-template <typename Double>
-Double
-HyperbolicGeometryPolicy<Double>::MinAngularDistanceToInterval(Double phi, Double min_phi, Double max_phi) const {
-    if (circular_interval::AngleInInterval(phi, min_phi, max_phi)) {
-        return 0.0;
-    }
-
-    return std::min(circular_interval::AngularDistance(phi, min_phi), circular_interval::AngularDistance(phi, max_phi));
-}
-
-template <typename Double>
-Double HyperbolicGeometryPolicy<Double>::CoshDistanceWithDelta(Double query_r, Double delta_phi) const {
-    return (center_cosh_r_ * std::cosh(query_r)) - (center_sinh_r_ * std::sinh(query_r) * std::cos(delta_phi));
-}
 
 // ===== Approx Partial-Cell Sampling =====
 template <typename Double>

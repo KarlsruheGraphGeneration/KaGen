@@ -5,7 +5,6 @@
 #include "kagen/generators/hyper/h_hyperbolic/hyper_hyperbolic_policy.h"
 #include "kagen/generators/hyper/h_hyperbolic/poincare_geometry.h"
 #include "kagen/hypergraph/hyperedge_builder.h"
-#include "kagen/hypergraph/hyperedge_management.h"
 #include "kagen/hypergraph/hypergraph_utils.h"
 #include "kagen/kagen.h"
 #include "kagen/sampling/hash.hpp"
@@ -205,11 +204,6 @@ void Hyper_Hyperbolic<Double>::SelectReplicatedInnerRegion() {
     }
 }
 
-template <typename Double>
-bool Hyper_Hyperbolic<Double>::IsReplicatedInnerAnnulus(const SInt annulus_id) const {
-    return HasReplicatedInnerRegion() && annulus_id <= replicated_inner_last_annulus_;
-}
-
 std::unique_ptr<Generator>
 Hyper_HyperbolicFactory::Create(const PGeneratorConfig& config, const PEID rank, const PEID size) const {
     if (config.hp_floats > 0) {
@@ -263,7 +257,6 @@ Hyper_Hyperbolic<Double>::Hyper_Hyperbolic(const PGeneratorConfig& config, PEID 
     annulus_max_cosh_.resize(total_annuli_);
     annulus_max_sinh_.resize(total_annuli_);
 
-    target_cell_width_per_annulus_.resize(total_annuli_, Double{0.0});
     global_cells_per_annulus_.resize(total_annuli_, SInt{1});
 
     for (SInt a = 0; a < total_annuli_; ++a) {
@@ -673,63 +666,6 @@ Double Hyper_Hyperbolic<Double>::CellWidthForChunkAnnulus(
 }
 
 template <typename Double>
-Double Hyper_Hyperbolic<Double>::AngularReach(const Double center_r, const Double query_r, const Double radius) const {
-    const Double center_sinh = std::sinh(center_r);
-    const Double query_sinh  = std::sinh(query_r);
-
-    const Double denominator = center_sinh * query_sinh;
-
-    if (denominator <= std::numeric_limits<Double>::epsilon()) {
-        const Double radial_distance = std::abs(center_r - query_r);
-
-        return radial_distance <= radius ? Double{M_PI} : Double{0.0};
-    }
-
-    const Double argument = ((std::cosh(center_r) * std::cosh(query_r)) - std::cosh(radius)) / denominator;
-
-    if (argument <= Double{-1.0}) {
-        return Double{M_PI};
-    }
-
-    if (argument >= Double{1.0}) {
-        return Double{0.0};
-    }
-
-    return std::acos(argument);
-}
-
-template <typename Double>
-Double Hyper_Hyperbolic<Double>::TargetCellWidthForAnnulus(const SInt annulus_id) {
-    auto& cached = target_cell_width_per_annulus_[annulus_id];
-
-    if (cached > Double{0.0}) {
-        return cached;
-    }
-
-    const Double radius = static_cast<Double>(QuantileOrConstantHyperedgeRadius(config_));
-
-    const Double min_r = annulus_min_r_[annulus_id];
-
-    const Double max_r = annulus_max_r_[annulus_id];
-
-    const Double representative_r = (min_r + max_r) / Double{2.0};
-
-    const Double sinh_r = std::sinh(representative_r);
-
-    const Double ratio = sinh_r > Double{0.0} ? std::sinh(radius / Double{2.0}) / sinh_r : Double{1.0};
-
-    const Double half_width = Double{2.0} * std::asin(std::clamp(ratio, Double{0.0}, Double{1.0}));
-
-    cached = std::min<Double>(Double{2.0 * M_PI}, Double{2.0} * half_width);
-
-    if (!(cached > Double{0.0})) {
-        cached = std::numeric_limits<Double>::epsilon();
-    }
-
-    return cached;
-}
-
-template <typename Double>
 void Hyper_Hyperbolic<Double>::GenerateCSR() {
     SInt exact_local_m = 0;
 
@@ -810,23 +746,9 @@ SInt Hyper_Hyperbolic<Double>::GlobalCellForPhi(const SInt annulus_id, Double ph
 
 template <typename Double>
 void Hyper_Hyperbolic<Double>::BeginHyperedge(const HyperbolicHyperedgeCenter<Double>& center, Mersenne& mersenne) {
-    current_hyperedge_pins_.clear();
-    current_hyperedge_ranges_.clear();
-
     current_hyperedge_radius_ = Radius(center, mersenne);
 
     current_hyperedge_pdm_radius_ = (std::cosh(current_hyperedge_radius_) - 1.0) / 2.0;
-}
-
-template <typename Double>
-void Hyper_Hyperbolic<Double>::EndHyperedge() {
-    auto normalized =
-        NormalizeCurrentHyperedge(std::move(current_hyperedge_pins_), std::move(current_hyperedge_ranges_), 4);
-
-    current_hyperedge_pins_   = std::move(normalized.first);
-    current_hyperedge_ranges_ = std::move(normalized.second);
-
-    PushHyperedgeCompressed(current_hyperedge_pins_, current_hyperedge_ranges_);
 }
 
 template <typename Double>
@@ -1213,18 +1135,6 @@ inline SInt Hyper_Hyperbolic<Double>::ComputeGlobalChunkId(const SInt annulus, c
 template <typename Double>
 inline bool Hyper_Hyperbolic<Double>::IsLocalChunk(const SInt chunk_id) const {
     return chunk_id >= local_chunk_start_ && chunk_id < local_chunk_end_;
-}
-
-template <typename Double>
-void Hyper_Hyperbolic<Double>::PushHyperedgePin(const SInt pin) {
-    current_hyperedge_pins_.push_back(pin);
-}
-
-template <typename Double>
-void Hyper_Hyperbolic<Double>::PushHyperedgeRange(const SInt begin, const SInt end) {
-    if (begin < end) {
-        current_hyperedge_ranges_.push_back({begin, end});
-    }
 }
 
 template <typename Double>

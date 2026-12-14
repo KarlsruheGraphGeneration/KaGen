@@ -30,8 +30,6 @@ public:
 
     LPFloat Radius(const Center& center) const;
 
-    SInt GetNumVerticeOfCellCoord(SSInt global_cell_x, SSInt global_cell_y);
-
     void CandidateCells(const Center& center, LPFloat radius, std::vector<Cell>& cells) const;
 
     CellBallRelation ClassifyCell(const Center& center, LPFloat radius, const Cell& cell) const;
@@ -62,8 +60,6 @@ public:
 
         return out.str();
     }
-
-    void PrintExactStatistics() const;
 
     double MinimumRadius(const Center& center);
 
@@ -114,7 +110,6 @@ private:
     std::size_t                                                 exact_remote_cache_limit_ = 8; // configurable later
     mutable std::unordered_set<SInt>                            floyd_scratch_;
     mutable RNGWrapper<> rng_;
-    mutable Mersenne     rounding_rng_;
 
     const std::vector<Vertex>& ExactVerticesByX(const Cell& cell) const;
     const CachedExactCell&     ExactRemoteCell(const Cell& cell) const;

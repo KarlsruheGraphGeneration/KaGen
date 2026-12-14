@@ -144,8 +144,6 @@ private:
     SInt                  current_annulus_, current_chunk_, current_cell_;
     Double                current_min_phi_, current_max_phi_;
     SInt                  right_processed_chunk_, right_processed_cell_;
-    std::vector<SInt>     current_hyperedge_pins_;
-    std::vector<PinRange> current_hyperedge_ranges_;
     Double                current_hyperedge_radius_;
     Double                current_hyperedge_pdm_radius_;
 
@@ -161,7 +159,6 @@ private:
 
     // Avoid costly recomputations
     std::vector<SInt>                      global_cell_ids_;
-    std::vector<Double>                    target_cell_width_per_annulus_;
     std::vector<SInt>                      global_cells_per_annulus_;
     std::vector<std::pair<Double, Double>> boundaries_;
     std::vector<Double>                    minimum_radii_by_center_annulus_;
@@ -191,13 +188,6 @@ private:
 
     VertexBlock replicated_inner_vertices_;
 
-    struct DebugCenter {
-        SInt   sampled_id;
-        Double phi;
-        Double r;
-        Double radius;
-    };
-
     struct CenterSamplingRegion {
         Double min_phi;
         Double max_phi;
@@ -218,8 +208,6 @@ private:
         Double y;
         Double gamma;
     };
-
-    std::vector<DebugCenter> debug_centers_;
 
     struct LocalMemoryStats {
         SInt max_pins_per_hyperedge   = 0;
@@ -252,8 +240,6 @@ private:
     void BuildReplicatedInnerRegion();
 
     void AppendVertexBlock(VertexBlock& destination, const VertexBlock& source);
-
-    bool IsReplicatedInnerAnnulus(SInt annulus_id) const;
 
     void ComputeCenterAnnuli(SInt chunk_id);
 
@@ -291,10 +277,6 @@ private:
 
     SInt ComputeGlobalCellId(SInt annulus, SInt chunk, SInt cell);
 
-    Double TargetCellWidthForAnnulus(SInt annulus_id);
-
-    Double AngularReach(Double center_r, Double query_r, Double radius) const;
-
     SInt CellsPerChunkForAnnulus(SInt annulus_id, SInt chunk_id);
 
     Double CellWidthForChunkAnnulus(SInt annulus_id, SInt chunk_id);
@@ -303,19 +285,11 @@ private:
 
     void BeginHyperedge(const HyperbolicHyperedgeCenter<Double>& center, Mersenne& mersenne);
 
-    void EndHyperedge();
-
-    void PushHyperedgePin(SInt pin);
-
-    void PushHyperedgeRange(SInt begin, SInt end);
-
     void PushHyperedgeCompressed(const std::vector<SInt>& pins, const std::vector<PinRange>& ranges);
 
     Double MinimumRadius(const HyperbolicHyperedgeCenter<Double>& center) const;
 
     Double MaximumRadius(const HyperbolicHyperedgeCenter<Double>& center) const;
-
-    Double SampleRadius(const HyperbolicHyperedgeCenter<Double>& center);
 
     void PrecomputeRadiusBounds();
 

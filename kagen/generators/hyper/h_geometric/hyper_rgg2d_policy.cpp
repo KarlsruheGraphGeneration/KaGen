@@ -36,20 +36,6 @@ void HyperRGG2DPolicy::AddCenter(
     }
 }
 
-SInt HyperRGG2DPolicy::GetNumVerticeOfCellCoord(const SSInt global_cell_x, const SSInt global_cell_y) {
-    const auto cell = TryMakeCell(global_cell_x, global_cell_y);
-    if (!cell) {
-        return SInt{0};
-    }
-
-    const auto cell_it = gen_->cells_.find(cell->global_cell_id);
-    if (cell_it == gen_->cells_.end()) {
-        return SInt{0};
-    }
-
-    return std::get<0>(cell_it->second);
-}
-
 double HyperRGG2DPolicy::MinimumRadius(
     const Center& /*unused*/
 ) {
@@ -350,7 +336,6 @@ SInt HyperRGG2DPolicy::AddPartialCellExact(
         }
     }
 
-    gen_->AddExactDebugStats(1, static_cast<SInt>(std::distance(first, last)), vertex_counter);
     return vertex_counter;
 }
 

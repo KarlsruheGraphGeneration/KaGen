@@ -52,18 +52,6 @@ Double AngularDistance(Double a, Double b) {
 }
 
 template <typename Double>
-Double CircularPhiWidth(Double min_phi, Double max_phi) {
-    min_phi = NormalizePhi(min_phi);
-    max_phi = NormalizePhi(max_phi);
-
-    if (min_phi <= max_phi) {
-        return max_phi - min_phi;
-    }
-
-    return (2.0 * M_PI - min_phi) + max_phi;
-}
-
-template <typename Double>
 Double IntervalOverlap(Double a_begin, Double a_end, Double b_begin, Double b_end) {
     const Double begin = std::max(a_begin, b_begin);
     const Double end   = std::min(a_end, b_end);

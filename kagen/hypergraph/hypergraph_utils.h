@@ -31,12 +31,9 @@ double
 SampleHyperedgeRadius(const PGeneratorConfig& config, double lower_bound, double upper_bound, Mersenne& mersenne);
 
 double EuclideanRadiusForExpectedHyperedgeSize(SInt expected_size, SInt num_vertices);
-double ExpectedHyperedgeSizeForEuclideanRadius(double radius, SInt num_vertices);
 
 double SampleHyperedgeRadiusFromUniform(
     const PGeneratorConfig& config, double uniform_random, double lower_bound, double upper_bound);
-
-bool RandomRadiusChecks(PGeneratorConfig& config);
 
 PinRange getRandomPinRange(SInt target_cell_size, SInt range_size, SInt target_cell_offset, Mersenne& mersenne);
 
