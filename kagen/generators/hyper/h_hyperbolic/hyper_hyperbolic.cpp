@@ -16,9 +16,6 @@
 #include <algorithm>
 #include <cmath>
 #include <numbers>
-#ifdef KAGEN_ENABLE_HYPER_INSTRUMENTATION
-    #include <iostream>
-#endif
 #include <limits>
 #include <string>
 #include <type_traits>
@@ -734,17 +731,6 @@ Double Hyper_Hyperbolic<Double>::TargetCellWidthForAnnulus(const SInt annulus_id
 
 template <typename Double>
 void Hyper_Hyperbolic<Double>::GenerateCSR() {
-#ifdef KAGEN_ENABLE_HYPER_INSTRUMENTATION
-    const auto print_peak_rss = [&](const char* phase) {
-        struct rusage usage{};
-        getrusage(RUSAGE_SELF, &usage);
-
-        std::cerr << "[HRHG RSS]"
-                  << " rank=" << rank_ << " phase=" << phase << " peak_kib=" << usage.ru_maxrss << '\n';
-    };
-
-    print_peak_rss("start");
-#endif
     SInt exact_local_m = 0;
 
     for (SInt i = local_chunk_start_; i < local_chunk_end_; ++i) {
@@ -766,9 +752,6 @@ void Hyper_Hyperbolic<Double>::GenerateCSR() {
     }
     const SInt start_node = std::get<3>(chunks_[local_chunk_start_]);
     SetVertexRange(start_node, start_node + num_nodes_);
-#ifdef KAGEN_ENABLE_HYPER_INSTRUMENTATION
-    const auto vertex_phase_start = std::chrono::steady_clock::now();
-#endif
 
     std::size_t expected_local_vertex_blocks = 0;
 
@@ -793,40 +776,16 @@ void Hyper_Hyperbolic<Double>::GenerateCSR() {
             }
         }
     }
-#ifdef KAGEN_ENABLE_HYPER_INSTRUMENTATION
-    print_peak_rss("after_vertex_cells");
-#endif
     SelectReplicatedInnerRegion();
     BuildReplicatedInnerRegion();
-#ifdef KAGEN_ENABLE_HYPER_INSTRUMENTATION
-    const auto vertex_phase_end = std::chrono::steady_clock::now();
-    std::cerr << "[HRHG timing] vertex/cell phase = "
-              << std::chrono::duration<double>(vertex_phase_end - vertex_phase_start).count() << " s\n";
-#endif
     HyperbolicGeometryPolicy<Double>                   geometry(*this);
     HyperedgeBuilder<HyperbolicGeometryPolicy<Double>> builder(
         geometry, config_, debug_logger_ ? &*debug_logger_ : nullptr);
-#ifdef KAGEN_ENABLE_HYPER_INSTRUMENTATION
-    const auto hyperedge_phase_start = std::chrono::steady_clock::now();
-#endif
     for (SInt i = local_chunk_start_; i < local_chunk_end_; ++i) {
         for (SInt j = 0; j < total_annuli_; ++j) {
             GenerateHyperedges(j, i, builder);
         }
     }
-#ifdef KAGEN_ENABLE_HYPER_INSTRUMENTATION
-    print_peak_rss("after_hyperedges");
-#endif
-#ifdef KAGEN_ENABLE_HYPER_INSTRUMENTATION
-    const auto hyperedge_phase_end = std::chrono::steady_clock::now();
-    std::cerr << "[HRHG timing] hyperedge phase = "
-              << std::chrono::duration<double>(hyperedge_phase_end - hyperedge_phase_start).count() << " s\n";
-
-    if (config_.debug) {
-        geometry.PrintExactCacheStats();
-    }
-    print_peak_rss("end");
-#endif
     if (config_.debug) {
         WriteVertexRangeDebugFile();
     }
@@ -1201,7 +1160,6 @@ void Hyper_Hyperbolic<Double>::GenerateHyperedges(
 
             const auto center = SampleCenter(annulus_id, sampled_center_id, region);
 
-            ++hyperedge_queries_;
             BeginHyperedge(center, mersenne);
             builder.Build(center);
         }
@@ -1303,15 +1261,6 @@ Double Hyper_Hyperbolic<Double>::Radius(const HyperbolicHyperedgeCenter<Double>&
     const Double sampled = static_cast<Double>(
         SampleHyperedgeRadius(config_, static_cast<double>(lower), static_cast<double>(upper), mersenne));
 
-#ifdef KAGEN_ENABLE_HYPER_INSTRUMENTATION
-    static std::uint64_t calls = 0;
-
-    if (++calls % 100000 == 0) {
-        std::cerr << "[radius sample]"
-                  << " center_r=" << center.r << " lower=" << lower << " upper=" << upper << " sampled=" << sampled
-                  << " target_r=" << target_r_ << '\n';
-    }
-#endif
     return sampled;
 }
 

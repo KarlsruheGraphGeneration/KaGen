@@ -139,37 +139,15 @@ void ValidateCIGAMConfig(const PGeneratorConfig& config) {
 }
 
 void HyperCIGAM::InitGenerationState() {
-#ifdef KAGEN_ENABLE_HYPER_INSTRUMENTATION
-    const auto initialization_start = std::chrono::steady_clock::now();
-    auto       phase_start          = std::chrono::steady_clock::now();
-#endif
-
     InitLayerBounds();
 
-#ifdef KAGEN_ENABLE_HYPER_INSTRUMENTATION
-    layer_initialization_ns_ = static_cast<std::uint64_t>(
-        std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - phase_start).count());
-    phase_start = std::chrono::steady_clock::now();
-#endif
-
     InitProbabilityConstants();
-
-#ifdef KAGEN_ENABLE_HYPER_INSTRUMENTATION
-    rank_initialization_ns_ = static_cast<std::uint64_t>(
-        std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - phase_start).count());
-#endif
 
     InitSizeWeights();
     if (config_.edge_budget > 0.0) {
         InitMassCache();
     }
     InitEdgeBudgetScaling();
-
-#ifdef KAGEN_ENABLE_HYPER_INSTRUMENTATION
-    model_initialization_ns_ = static_cast<std::uint64_t>(
-        std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - initialization_start)
-            .count());
-#endif
 }
 
 // #### Entrypoints ####
@@ -190,10 +168,6 @@ void HyperCIGAM::GenerateCSR() {
         InitGenerationState();
     }
 
-#ifdef KAGEN_ENABLE_HYPER_INSTRUMENTATION
-    const auto edge_generation_start = std::chrono::steady_clock::now();
-#endif
-
     switch (config_.cigam_mode) {
         case CIGAMMode::PAPER:
             GeneratePythonDistributedCSR();
@@ -208,12 +182,6 @@ void HyperCIGAM::GenerateCSR() {
             break;
     }
 
-#ifdef KAGEN_ENABLE_HYPER_INSTRUMENTATION
-    edge_generation_ns_ = static_cast<std::uint64_t>(
-        std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - edge_generation_start)
-            .count());
-#endif
-
 #ifndef NDEBUG
     if (config_.cigam_mode != CIGAMMode::PAPER) {
         std::cerr << "CIGAM layer statistics:\n";
@@ -227,56 +195,6 @@ void HyperCIGAM::GenerateCSR() {
 }
 
 void HyperCIGAM::FinalizeCSR([[maybe_unused]] MPI_Comm comm) {
-#ifdef KAGEN_ENABLE_HYPER_INSTRUMENTATION
-    const auto& rank_stats = rank_order_statistics_.stats();
-
-    const std::uint64_t local_sum_values[] = {
-        rank_value_calls_,
-        rank_stats.lookups,
-        rank_stats.tree_nodes,
-        rank_stats.beta_sampling_ns,
-    };
-    std::uint64_t global_sum_values[4] = {};
-
-    MPI_Reduce(local_sum_values, global_sum_values, 4, MPI_UINT64_T, MPI_SUM, 0, comm);
-
-    const std::uint64_t local_max_values[] = {
-        model_initialization_ns_,
-        layer_initialization_ns_,
-        rank_initialization_ns_,
-        edge_generation_ns_,
-    };
-    std::uint64_t global_max_values[4] = {};
-
-    MPI_Reduce(local_max_values, global_max_values, 4, MPI_UINT64_T, MPI_MAX, 0, comm);
-
-    if (rank_ == 0) {
-        constexpr long double kNanosecondsToSeconds = 1.0e-9L;
-
-        const long double nodes_per_lookup =
-            global_sum_values[1] == 0
-                ? 0.0L
-                : static_cast<long double>(global_sum_values[2]) / static_cast<long double>(global_sum_values[1]);
-        const long double ns_per_tree_node =
-            global_sum_values[2] == 0
-                ? 0.0L
-                : static_cast<long double>(global_sum_values[3]) / static_cast<long double>(global_sum_values[2]);
-
-        std::cerr << "[CIGAM rank sampling]"
-                  << " rank_value_calls_sum=" << global_sum_values[0]
-                  << " order_statistic_lookups_sum=" << global_sum_values[1]
-                  << " tree_nodes_sum=" << global_sum_values[2] << " nodes_per_lookup=" << nodes_per_lookup
-                  << " beta_sampling_time_sum_s="
-                  << static_cast<long double>(global_sum_values[3]) * kNanosecondsToSeconds
-                  << " beta_sampling_ns_per_node=" << ns_per_tree_node
-                  << " model_init_time_max_s=" << static_cast<long double>(global_max_values[0]) * kNanosecondsToSeconds
-                  << " layer_init_time_max_s=" << static_cast<long double>(global_max_values[1]) * kNanosecondsToSeconds
-                  << " rank_init_time_max_s=" << static_cast<long double>(global_max_values[2]) * kNanosecondsToSeconds
-                  << " edge_generation_time_max_s="
-                  << static_cast<long double>(global_max_values[3]) * kNanosecondsToSeconds << '\n';
-    }
-#endif
-
     if (pins_are_final_vertex_ids_) {
         return;
     }
@@ -288,26 +206,6 @@ void HyperCIGAM::FinalizeCSR([[maybe_unused]] MPI_Comm comm) {
 
         pin = static_cast<SInt>(vertex_permutation_.f(static_cast<std::uint64_t>(pin)));
     }
-
-#ifdef KAGEN_ENABLE_HYPER_INSTRUMENTATION
-
-    if (rank_ == 0) {
-        const auto& s = log_binom_stats_;
-
-        std::cerr << "logbinom.map_calls=" << s.map_calls << '\n'
-                  << "logbinom.map_hits=" << s.map_hits << '\n'
-                  << "logbinom.map_misses=" << s.map_misses << '\n'
-                  << "logbinom.candidate_calls=" << s.candidate_calls << '\n'
-                  << "logbinom.candidate_exact_hits=" << s.candidate_exact_hits << '\n'
-                  << "logbinom.candidate_recurrence_hits=" << s.candidate_recurrence_hits << '\n'
-                  << "logbinom.candidate_direct_evals=" << s.candidate_direct_evals << '\n'
-                  << "logbinom.distance_sum=" << s.candidate_distance_sum << '\n'
-                  << "logbinom.distance_observations=" << s.candidate_distance_observations << '\n'
-                  << "logbinom.max_distance=" << s.candidate_max_distance << '\n'
-                  << "logbinom.forward_steps=" << s.forward_steps << '\n'
-                  << "logbinom.backward_steps=" << s.backward_steps << '\n';
-    }
-#endif
 }
 
 // #### Setup ####
@@ -581,10 +479,6 @@ void HyperCIGAM::GenerateExactCSR() {
                 }
             }
         }
-
-#ifdef KAGEN_ENABLE_HYPER_INSTRUMENTATION
-        AccumulateLogBinomStats(binom_cache.stats);
-#endif
     }
 }
 void HyperCIGAM::GenerateBoundedBlock(const SInt k, const SInt i, const SInt layer, LogBinomCache& binom_cache) {
@@ -838,10 +732,6 @@ long double HyperCIGAM::RankQuantile(const SInt position) const {
 }
 
 long double HyperCIGAM::RankValue(const SInt position) const {
-#ifdef KAGEN_ENABLE_HYPER_INSTRUMENTATION
-    ++rank_value_calls_;
-#endif
-
     return InverseTruncatedExpCDF(RankQuantile(position));
 }
 long double HyperCIGAM::InverseTruncatedExpCDF(const long double u) const {
@@ -1567,33 +1457,6 @@ void HyperCIGAM::GeneratePythonDistributedCSR() {
               << " Python-reference CIGAM hyperedges\n";
 #endif
 }
-
-#ifdef KAGEN_ENABLE_HYPER_INSTRUMENTATION
-void HyperCIGAM::AccumulateLogBinomStats(const LogBinomCacheStats& stats) {
-    log_binom_stats_.map_calls += stats.map_calls;
-    log_binom_stats_.map_hits += stats.map_hits;
-    log_binom_stats_.map_misses += stats.map_misses;
-    log_binom_stats_.map_inserts += stats.map_inserts;
-
-    log_binom_stats_.candidate_calls += stats.candidate_calls;
-    log_binom_stats_.candidate_exact_hits += stats.candidate_exact_hits;
-    log_binom_stats_.candidate_recurrence_hits += stats.candidate_recurrence_hits;
-    log_binom_stats_.candidate_direct_evals += stats.candidate_direct_evals;
-    log_binom_stats_.candidate_below_range += stats.candidate_below_range;
-
-    log_binom_stats_.candidate_distance_sum += stats.candidate_distance_sum;
-    log_binom_stats_.candidate_distance_observations += stats.candidate_distance_observations;
-    log_binom_stats_.candidate_max_distance =
-        std::max(log_binom_stats_.candidate_max_distance, stats.candidate_max_distance);
-
-    log_binom_stats_.forward_steps += stats.forward_steps;
-    log_binom_stats_.backward_steps += stats.backward_steps;
-
-    log_binom_stats_.min_key  = std::min(log_binom_stats_.min_key, stats.min_key);
-    log_binom_stats_.max_key  = std::max(log_binom_stats_.max_key, stats.max_key);
-    log_binom_stats_.max_size = std::max(log_binom_stats_.max_size, stats.max_size);
-}
-#endif
 
 CountInt HyperCIGAM::ExactBlockPopulation(const SInt k, const SInt i, const SInt j_min, const SInt j_max) const {
     if (j_min > j_max || j_max - i < k - 1) {

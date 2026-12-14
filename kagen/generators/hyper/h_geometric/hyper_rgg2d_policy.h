@@ -34,11 +34,6 @@ public:
 
     void CandidateCells(const Center& center, LPFloat radius, std::vector<Cell>& cells) const;
 
-#ifdef KAGEN_ENABLE_HIERARCHICAL_CELLS
-    bool HierarchicalCandidateCells(
-        const Center& center, LPFloat radius, std::vector<Cell>& partial_cells, std::vector<PinRange>& ranges) const;
-#endif
-
     CellBallRelation ClassifyCell(const Center& center, LPFloat radius, const Cell& cell) const;
 
     double CellCoverage(const Center& center, LPFloat radius, const Cell& cell) const;
@@ -104,29 +99,6 @@ private:
         double max_y;
     };
 
-#ifdef KAGEN_ENABLE_HIERARCHICAL_CELLS
-    struct CellRegion {
-        SInt chunk_id;
-
-        // Local cell coordinates within this chunk.
-        SInt start_x;
-        SInt start_y;
-
-        SInt columns;
-        SInt rows;
-    };
-
-    CellBounds GetCellRegionBounds(const CellRegion& region) const;
-
-    CellBallRelation ClassifyCellRegion(const Center& center, LPFloat radius, const CellRegion& region) const;
-
-    void TraverseCellHierarchy(
-        const Center& center, LPFloat radius, const CellRegion& region, std::vector<Cell>& partial_cells,
-        std::vector<PinRange>& ranges, bool& has_inside_region) const;
-
-    SInt AddWholeCellRegion(const CellRegion& region, std::vector<PinRange>& ranges) const;
-#endif
-
     CellBounds GetCellBounds(const Cell& cell) const;
 
     HyperRGG2D* gen_;
@@ -141,38 +113,6 @@ private:
     mutable std::unordered_map<SInt, std::list<SInt>::iterator> exact_lru_pos_;
     std::size_t                                                 exact_remote_cache_limit_ = 8; // configurable later
     mutable std::unordered_set<SInt>                            floyd_scratch_;
-#ifdef KAGEN_ENABLE_HYPER_INSTRUMENTATION
-    mutable SInt exact_remote_cache_hits_      = 0;
-    mutable SInt exact_remote_cache_misses_    = 0;
-    mutable SInt exact_remote_cached_vertices_ = 0;
-    mutable SInt exact_remote_live_vertices_   = 0;
-    mutable SInt exact_remote_peak_vertices_   = 0;
-
-    mutable SInt exact_remote_access_counter_ = 0;
-
-    mutable std::unordered_map<SInt, SInt> exact_remote_last_access_;
-
-    mutable SInt exact_remote_reuse_count_        = 0;
-    mutable SInt exact_remote_reuse_distance_sum_ = 0;
-    mutable SInt exact_remote_reuse_distance_max_ = 0;
-
-    mutable SInt exact_remote_reuse_distance_le_1_  = 0;
-    mutable SInt exact_remote_reuse_distance_le_4_  = 0;
-    mutable SInt exact_remote_reuse_distance_le_16_ = 0;
-    mutable SInt exact_remote_reuse_distance_gt_16_ = 0;
-
-    mutable SInt local_exact_access_counter_     = 0;
-    mutable SInt local_exact_reuse_count_        = 0;
-    mutable SInt local_exact_reuse_distance_sum_ = 0;
-    mutable SInt local_exact_reuse_distance_max_ = 0;
-
-    mutable SInt local_exact_reuse_distance_le_1_  = 0;
-    mutable SInt local_exact_reuse_distance_le_4_  = 0;
-    mutable SInt local_exact_reuse_distance_le_16_ = 0;
-    mutable SInt local_exact_reuse_distance_gt_16_ = 0;
-
-    mutable HashMap<SInt, SInt> local_exact_last_access_;
-#endif
     mutable RNGWrapper<> rng_;
     mutable Mersenne     rounding_rng_;
 
@@ -182,16 +122,8 @@ private:
     mutable std::unordered_set<SInt> local_vertices_sorted_by_x_;
 
     bool IsLocalCell(const Cell& cell) const;
-#ifdef KAGEN_ENABLE_HYPER_INSTRUMENTATION
-    void RecordRemoteAccess(SInt global_cell_id) const;
-
-    void RecordLocalExactAccess(SInt global_cell_id) const;
-#endif
 
 public:
-#ifdef KAGEN_ENABLE_HYPER_INSTRUMENTATION
-    void PrintExactCacheStats() const;
-#endif
     bool ShouldApproximatePartialCell(const Cell& cell) const;
 
     SInt AddReplicatedInnerVertices(const Center& center, double radius, std::vector<SInt>& pins);

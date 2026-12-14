@@ -44,20 +44,6 @@ protected:
 
 private:
     std::unique_ptr<HyperRGG2DPolicy> policy_;
-#ifdef KAGEN_ENABLE_HYPER_INSTRUMENTATION
-    struct WeakScalingInstrumentation {
-        std::uint64_t generate_cells_requests = 0;
-        std::uint64_t chunks_materialized     = 0;
-        std::uint64_t cell_slots_scanned      = 0;
-        std::uint64_t cell_records_inserted   = 0;
-
-        double chunk_materialization_seconds = 0.0;
-    };
-
-    WeakScalingInstrumentation weak_scaling_instrumentation_;
-
-    void PrintWeakScalingInstrumentation(MPI_Comm comm) const;
-#endif
 
     struct CellMetadata {
         SInt    size;

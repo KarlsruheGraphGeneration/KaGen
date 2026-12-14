@@ -45,10 +45,6 @@ long double SortedUniformOrderStatistics::Ascending(const SInt position) const {
         throw ConfigurationError("order-statistic position is outside [0, n)");
     }
 
-#ifdef KAGEN_ENABLE_HYPER_INSTRUMENTATION
-    ++stats_.lookups;
-#endif
-
     SInt        begin = 0;
     SInt        end   = count_;
     long double lower = 0.0L;
@@ -527,10 +523,6 @@ ExactFixedCountHyperedgeGenerator::ExactFixedCountHyperedgeGenerator(
     const PGeneratorConfig& config, const SInt partition_id, const SInt num_partitions, RNGWrapper<>& rng,
     Mersenne& mersenne, Hypergraph& graph, HypergraphMemoryStats& memory_stats, FloydScratchSet& floyd_scratch,
     ErdosHypergraphDebugLogger* debug_logger, SInt* next_debug_hyperedge_id
-#ifdef KAGEN_ENABLE_HYPER_INSTRUMENTATION
-    ,
-    HGNPInstrumentation* instrumentation
-#endif
     )
     : config_(config),
       partition_id_(partition_id),
@@ -542,10 +534,6 @@ ExactFixedCountHyperedgeGenerator::ExactFixedCountHyperedgeGenerator(
       floyd_scratch_(floyd_scratch),
       debug_logger_(debug_logger),
       next_debug_hyperedge_id_(next_debug_hyperedge_id)
-#ifdef KAGEN_ENABLE_HYPER_INSTRUMENTATION
-      ,
-      instrumentation_(instrumentation)
-#endif
 {
 }
 
@@ -859,44 +847,14 @@ bool ExactFixedCountHyperedgeGenerator::TryPushHyperedge(const std::vector<SInt>
     bool accepted = true;
 
     if (!config_.allow_duplicates) {
-#ifdef KAGEN_ENABLE_HYPER_INSTRUMENTATION
-        const double duplicate_start = MPI_Wtime();
-#endif
-
         accepted = local_seen.insert(FingerprintPins(pins)).second;
-
-#ifdef KAGEN_ENABLE_HYPER_INSTRUMENTATION
-        if (instrumentation_ != nullptr) {
-            instrumentation_->duplicate_check_seconds += MPI_Wtime() - duplicate_start;
-        }
-#endif
     }
 
     if (!accepted) {
-#ifdef KAGEN_ENABLE_HYPER_INSTRUMENTATION
-        if (instrumentation_ != nullptr) {
-            ++instrumentation_->duplicate_rejects;
-        }
-#endif
-
         return false;
     }
 
-#ifdef KAGEN_ENABLE_HYPER_INSTRUMENTATION
-    const double write_start = MPI_Wtime();
-#endif
-
     PushUncompressedHyperedge(graph_, memory_stats_, pins);
-
-#ifdef KAGEN_ENABLE_HYPER_INSTRUMENTATION
-    if (instrumentation_ != nullptr) {
-        instrumentation_->csr_write_seconds += MPI_Wtime() - write_start;
-
-        ++instrumentation_->generated_edges;
-
-        instrumentation_->generated_pins += static_cast<std::uint64_t>(pins.size());
-    }
-#endif
 
     return true;
 }
@@ -935,9 +893,6 @@ void ExactFixedCountHyperedgeGenerator::GenerateSampledHyperedges(
             SInt minimum_vertex;
 
             {
-#ifdef KAGEN_ENABLE_HYPER_INSTRUMENTATION
-                ScopedMPITimer timer(instrumentation_->minimum_sample_seconds);
-#endif
                 minimum_vertex = SampleMinimumImplicit(
                     local_min_begin, local_min_end, config_.n, hyperedge_size, rng_, edge_seed, log_binom_cache,
                     &attempt_minimum_steps, &attempt_cache_gets);
@@ -949,18 +904,7 @@ void ExactFixedCountHyperedgeGenerator::GenerateSampledHyperedges(
             minimum_search_steps += attempt_minimum_steps;
             minimum_cache_gets += attempt_cache_gets;
 
-#ifdef KAGEN_ENABLE_HYPER_INSTRUMENTATION
-            if (instrumentation_ != nullptr) {
-                ++instrumentation_->minimum_samples;
-                instrumentation_->minimum_search_steps += attempt_minimum_steps;
-                instrumentation_->minimum_cache_gets += attempt_cache_gets;
-            }
-#endif
-
             {
-#ifdef KAGEN_ENABLE_HYPER_INSTRUMENTATION
-                ScopedMPITimer timer(instrumentation_->pin_sample_seconds);
-#endif
                 SampleHyperedgeInto(minimum_vertex, hyperedge_size, pins);
             }
 
@@ -996,12 +940,6 @@ void ExactFixedCountHyperedgeGenerator::GenerateSampledHyperedges(
             break;
         }
     }
-
-#ifdef KAGEN_ENABLE_HYPER_INSTRUMENTATION
-    if (instrumentation_ != nullptr) {
-        instrumentation_->attempts += total_attempts;
-    }
-#endif
 }
 
 void ExactFixedCountHyperedgeGenerator::Generate(const SInt hyperedge_size, const FixedCountLocalRange& range) {
@@ -1024,14 +962,6 @@ void ExactFixedCountHyperedgeGenerator::Generate(const SInt hyperedge_size, cons
     LogBinomCache log_binom_cache(hyperedge_size, cache_size);
 
     log_binom_cache.InitializeRange(config_.n, range.min_begin, range.min_end);
-#ifdef KAGEN_ENABLE_HYPER_INSTRUMENTATION
-    if (instrumentation_ != nullptr) {
-        instrumentation_->cache_init_seconds += MPI_Wtime() - cache_start;
-
-        instrumentation_->max_cache_initial_reserve = std::max<std::uint64_t>(
-            instrumentation_->max_cache_initial_reserve, static_cast<std::uint64_t>(cache_size));
-    }
-#endif
 
     SInt edge_seed = EdgeSeed(hyperedge_size);
 
@@ -1049,49 +979,6 @@ void ExactFixedCountHyperedgeGenerator::Generate(const SInt hyperedge_size, cons
         observed_size > std::numeric_limits<std::size_t>::max() / 3 ? kMaximumHint : ((observed_size * 3) + 1) / 2;
 
     log_binom_cache_reserve_hint_ = std::clamp(observed_with_headroom, kMinimumHint, kMaximumHint);
-#ifdef KAGEN_ENABLE_HYPER_INSTRUMENTATION
-    // Put the instrumentation block here.
-    if (instrumentation_ != nullptr) {
-        const LogBinomCacheStats& stats = log_binom_cache.stats;
-
-        instrumentation_->cache_map_calls += stats.map_calls;
-
-        instrumentation_->cache_map_hits += stats.map_hits;
-
-        instrumentation_->cache_map_misses += stats.map_misses;
-
-        instrumentation_->cache_map_inserts += stats.map_inserts;
-
-        instrumentation_->cache_candidate_calls += stats.candidate_calls;
-
-        instrumentation_->cache_candidate_exact_hits += stats.candidate_exact_hits;
-
-        instrumentation_->cache_candidate_recurrence_hits += stats.candidate_recurrence_hits;
-
-        instrumentation_->cache_candidate_direct_evals += stats.candidate_direct_evals;
-
-        instrumentation_->cache_candidate_below_range += stats.candidate_below_range;
-
-        instrumentation_->cache_candidate_distance_sum += stats.candidate_distance_sum;
-
-        instrumentation_->cache_candidate_max_distance =
-            std::max(instrumentation_->cache_candidate_max_distance, stats.candidate_max_distance);
-
-        instrumentation_->cache_backward_steps += stats.backward_steps;
-
-        instrumentation_->cache_forward_steps += stats.forward_steps;
-
-        instrumentation_->cache_max_size = std::max(instrumentation_->cache_max_size, stats.max_size);
-
-        const std::uint64_t total_calls = stats.map_calls + stats.candidate_calls;
-
-        if (total_calls > 0) {
-            instrumentation_->cache_min_key = std::min(instrumentation_->cache_min_key, stats.min_key);
-
-            instrumentation_->cache_max_key = std::max(instrumentation_->cache_max_key, stats.max_key);
-        }
-    }
-#endif
 }
 
 long double SortedUniformOrderStatistics::SampleNodeValue(
@@ -1104,10 +991,6 @@ long double SortedUniformOrderStatistics::SampleNodeValue(
     const long double alpha = static_cast<long double>(middle - begin + 1);
     const long double beta  = static_cast<long double>(end - middle);
 
-#ifdef KAGEN_ENABLE_HYPER_INSTRUMENTATION
-    const auto start = std::chrono::steady_clock::now();
-#endif
-
     // Uniforms for the (variable number of) rejection steps come from a
     // counter-based stream keyed by the node, so every PE draws the same value.
     const std::uint64_t node_key = NodeKey(begin, end);
@@ -1117,13 +1000,6 @@ long double SortedUniformOrderStatistics::SampleNodeValue(
         return (static_cast<long double>(bits >> 11U) + 0.5L) * kInverseTwoTo53;
     };
     const long double split = SampleBeta(alpha, beta, uniform);
-
-#ifdef KAGEN_ENABLE_HYPER_INSTRUMENTATION
-    ++stats_.tree_nodes;
-
-    stats_.beta_sampling_ns += static_cast<std::uint64_t>(
-        std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - start).count());
-#endif
 
     // Keep the value strictly inside (lower, upper) so that order statistics stay distinct
     // even if the split rounds to 0 or 1.
@@ -1166,10 +1042,6 @@ void SortedUniformOrderStatistics::FillAscending(
     if (begin == end) {
         return;
     }
-
-#ifdef KAGEN_ENABLE_HYPER_INSTRUMENTATION
-    stats_.lookups += static_cast<std::uint64_t>(end - begin);
-#endif
 
     FillAscendingRecursive(0, count_, 0.0L, 1.0L, begin, end, values);
 }

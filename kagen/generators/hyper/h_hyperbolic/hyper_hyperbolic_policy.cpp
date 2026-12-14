@@ -30,112 +30,6 @@ void HyperbolicGeometryPolicy<Double>::AddCenter(
 }
 
 template <typename Double>
-bool HyperbolicGeometryPolicy<Double>::HierarchicalCandidateCells(
-    const Center& center, const Double radius, std::vector<Cell>& cells, std::vector<PinRange>& ranges) {
-    CacheQueryState(center, radius);
-    cells.clear();
-
-    const std::size_t ranges_before = ranges.size();
-
-    CandidateCollector collector{*this};
-
-    const auto [first_annulus, last_annulus] = ReachableAnnulusRange(center, radius);
-
-    if (first_annulus > last_annulus) {
-        return false;
-    }
-
-    gen_.AddReachableAnnuli(last_annulus - first_annulus + 1);
-
-    for (SInt annulus_id = first_annulus; annulus_id <= last_annulus; ++annulus_id) {
-        collector.TraverseSingleAnnulus(annulus_id, cells, ranges);
-    }
-
-    return ranges.size() > ranges_before;
-}
-
-template <typename Double>
-void HyperbolicGeometryPolicy<Double>::CandidateCollector::TraverseSingleAnnulus(
-    const SInt annulus_id, std::vector<Cell>& cells, std::vector<PinRange>& ranges) {
-    const SInt total_cells = gen().global_cells_per_annulus_[annulus_id];
-
-    if (total_cells <= 0) {
-        return;
-    }
-
-    const Double half_angle = policy.AllowedHalfAngleForAnnulus(policy.center_r_, annulus_id);
-
-    if (!(half_angle > Double{0.0})) {
-        return;
-    }
-
-    if (half_angle >= Double{M_PI}) {
-        const CellAnnulusRegion root = policy.MakeCellAnnulusRegion(annulus_id, 0, total_cells);
-
-        policy.TraverseCandidateRegion(root, cells, ranges, *this);
-
-        return;
-    }
-
-    const auto parts =
-        circular_interval::Split(policy.center_phi_ - half_angle, policy.center_phi_ + half_angle, gen().cell_eps_);
-
-    for (int part = 0; part < parts.count; ++part) {
-        const Double q_begin = parts.parts[part].first;
-        const Double q_end   = parts.parts[part].second;
-
-        if (!(q_begin < q_end)) {
-            continue;
-        }
-
-        const auto [first_cell, last_cell] = gen().GlobalCellRangeForAngularInterval(annulus_id, q_begin, q_end);
-
-        const SInt first = std::clamp<SInt>(first_cell, 0, total_cells - 1);
-
-        const SInt end = std::clamp<SInt>(last_cell + 1, 1, total_cells);
-
-        if (first >= end) {
-            continue;
-        }
-
-        const CellAnnulusRegion root = policy.MakeCellAnnulusRegion(annulus_id, first, end);
-
-        policy.TraverseCandidateRegion(root, cells, ranges, *this);
-    }
-}
-
-template <typename Double>
-void HyperbolicGeometryPolicy<Double>::EmitInsideRegion(
-    const CellRegion& region, std::vector<PinRange>& inside_ranges) const {
-    for (SInt annulus_id = region.first_annulus; annulus_id <= region.last_annulus; ++annulus_id) {
-        const auto [first_cell, last_cell] =
-            gen_.GlobalCellRangeForAngularInterval(annulus_id, region.min_phi, region.max_phi);
-
-        const SInt end_cell = last_cell + 1;
-
-        const SInt cells_per_chunk = gen_.global_cells_per_annulus_[annulus_id] / gen_.config_.k;
-
-        const SInt first_chunk = first_cell / cells_per_chunk;
-
-        const SInt last_chunk = (end_cell - 1) / cells_per_chunk;
-
-        for (SInt chunk_id = first_chunk; chunk_id <= last_chunk; ++chunk_id) {
-            const SInt chunk_begin = chunk_id * cells_per_chunk;
-
-            const SInt chunk_end = chunk_begin + cells_per_chunk;
-
-            const SInt intersection_begin = std::max(first_cell, chunk_begin);
-
-            const SInt intersection_end = std::min(end_cell, chunk_end);
-
-            if (intersection_begin < intersection_end) {
-                EmitInsideChunkIntersection(annulus_id, chunk_id, intersection_begin, intersection_end, inside_ranges);
-            }
-        }
-    }
-}
-
-template <typename Double>
 void HyperbolicGeometryPolicy<Double>::CandidateCells(
     const Center& center, const Double radius, std::vector<Cell>& cells) {
     CacheQueryState(center, radius);
@@ -150,170 +44,18 @@ Double HyperbolicGeometryPolicy<Double>::Radius(const Center& /*unused*/) const 
 }
 
 template <typename Double>
-std::pair<SInt, SInt>
-HyperbolicGeometryPolicy<Double>::ReachableAnnulusRange(const Center& center, const Double radius) const {
-    if (gen_.total_annuli_ <= 0) {
-        return {1, 0}; // empty interval
-    }
-
-    const Double width = gen_.target_r_ / static_cast<Double>(gen_.total_annuli_);
-
-    const Double min_r = std::max<Double>(Double{0.0}, center.r - radius);
-
-    const Double max_r = std::min<Double>(gen_.target_r_, center.r + radius);
-
-    if (min_r > max_r) {
-        return {1, 0};
-    }
-
-    SInt first = static_cast<SInt>(std::floor(min_r / width));
-
-    SInt last = static_cast<SInt>(std::floor(max_r / width));
-
-    first = std::clamp<SInt>(first, SInt{0}, gen_.total_annuli_ - SInt{1});
-
-    last = std::clamp<SInt>(last, SInt{0}, gen_.total_annuli_ - SInt{1});
-
-    // The replicated inner annuli are handled separately.
-    first = std::max<SInt>(first, gen_.FirstNonReplicatedAnnulus());
-
-    return {first, last};
-}
-
-template <typename Double>
 CellBallRelation HyperbolicGeometryPolicy<Double>::ClassifyCell(
     const Center& /*center*/, const Double /*radius*/, const Cell& cell) const {
-#ifdef KAGEN_ENABLE_HYPER_INSTRUMENTATION
-    static std::uint64_t calls   = 0;
-    static std::uint64_t outside = 0;
-    static std::uint64_t inside  = 0;
-    static std::uint64_t partial = 0;
-#endif
     CellBallRelation result;
 
     if (CellAABBOutsideBall(cell)) {
         result = CellBallRelation::OUTSIDE;
-#ifdef KAGEN_ENABLE_HYPER_INSTRUMENTATION
-        ++outside;
-#endif
     } else if (ShouldTryInside(cell) && HyperbolicCellInside(cell)) {
         result = CellBallRelation::INSIDE;
-#ifdef KAGEN_ENABLE_HYPER_INSTRUMENTATION
-        ++inside;
-#endif
     } else {
         result = CellBallRelation::PARTIAL;
-#ifdef KAGEN_ENABLE_HYPER_INSTRUMENTATION
-        ++partial;
-#endif
     }
-#ifdef KAGEN_ENABLE_HYPER_INSTRUMENTATION
-    ++calls;
-
-    if (calls % 100000 == 0) {
-        std::cerr << "[cell classification]"
-                  << " calls=" << calls << " inside=" << static_cast<double>(inside) / static_cast<double>(calls)
-                  << " partial=" << static_cast<double>(partial) / static_cast<double>(calls)
-                  << " outside=" << static_cast<double>(outside) / static_cast<double>(calls) << '\n';
-
-        std::cerr << "[HRHG hierarchy] cell_region_visits=" << cell_region_visits_
-                  << " cell_annulus_region_visits=" << cell_annulus_region_visits_ << '\n';
-    }
-#endif
     return result;
-}
-
-template <typename Double>
-CellBallRelation HyperbolicGeometryPolicy<Double>::ClassifyRegion(const CellRegion& region) const {
-    if (region.min_r > center_r_ + gen_.current_hyperedge_radius_
-        || region.max_r < center_r_ - gen_.current_hyperedge_radius_) {
-        return CellBallRelation::OUTSIDE;
-    }
-    const poincare_geometry::AABB<Double> box{
-        .min_x = region.min_x,
-        .max_x = region.max_x,
-        .min_y = region.min_y,
-        .max_y = region.max_y,
-    };
-
-    if (poincare_geometry::AABBOutsideBall(box, ball_)) {
-        return CellBallRelation::OUTSIDE;
-    }
-
-    const Double max_delta = MaxAngularDistanceToInterval(center_phi_, region.min_phi, region.max_phi);
-
-    const Double cos_delta = std::cos(max_delta);
-
-    const Double min_cosh = std::cosh(region.min_r);
-
-    const Double min_sinh = std::sinh(region.min_r);
-
-    const Double max_cosh = std::cosh(region.max_r);
-
-    const Double max_sinh = std::sinh(region.max_r);
-
-    const Double cosh_d_min_r = (center_cosh_r_ * min_cosh) - (center_sinh_r_ * min_sinh * cos_delta);
-
-    if (cosh_d_min_r > radius_cosh_) {
-        return CellBallRelation::PARTIAL;
-    }
-
-    const Double cosh_d_max_r = (center_cosh_r_ * max_cosh) - (center_sinh_r_ * max_sinh * cos_delta);
-
-    if (cosh_d_max_r <= radius_cosh_) {
-        return CellBallRelation::INSIDE;
-    }
-
-    return CellBallRelation::PARTIAL;
-}
-
-template <typename Double>
-HyperbolicGeometryPolicy<Double>::CellRegion HyperbolicGeometryPolicy<Double>::MakeRegion(
-    const SInt first_annulus, const SInt last_annulus, const Double min_phi, const Double max_phi) const {
-    if (last_annulus >= gen_.total_annuli_ || first_annulus > last_annulus) {
-        throw std::out_of_range("MakeRegion: invalid annulus range");
-    }
-
-    if (!(min_phi < max_phi)) {
-        throw std::logic_error("MakeRegion: invalid angular interval");
-    }
-
-    const Double min_r = gen_.annulus_min_r_[first_annulus];
-
-    const Double max_r = gen_.annulus_max_r_[last_annulus];
-
-    const auto box = poincare_geometry::ComputeCellAABB(min_r, max_r, min_phi, max_phi, gen_.cell_eps_);
-
-    return CellRegion{
-        .first_annulus = first_annulus,
-        .last_annulus  = last_annulus,
-
-        .min_r = min_r,
-        .max_r = max_r,
-
-        .min_phi = min_phi,
-        .max_phi = max_phi,
-
-        .min_x = box.min_x,
-        .max_x = box.max_x,
-        .min_y = box.min_y,
-        .max_y = box.max_y,
-    };
-}
-template <typename Double>
-std::pair<typename HyperbolicGeometryPolicy<Double>::CellRegion, typename HyperbolicGeometryPolicy<Double>::CellRegion>
-HyperbolicGeometryPolicy<Double>::SplitRegionRadially(const CellRegion& region) const {
-    if (region.first_annulus >= region.last_annulus) {
-        throw std::logic_error("SplitRegionRadially: cannot split single-annulus region");
-    }
-
-    const SInt mid_annulus = region.first_annulus + (region.last_annulus - region.first_annulus) / 2;
-
-    CellRegion inner = MakeRegion(region.first_annulus, mid_annulus, region.min_phi, region.max_phi);
-
-    CellRegion outer = MakeRegion(mid_annulus + 1, region.last_annulus, region.min_phi, region.max_phi);
-
-    return {std::move(inner), std::move(outer)};
 }
 
 template <typename Double>
@@ -523,255 +265,6 @@ void HyperbolicGeometryPolicy<Double>::CacheQueryState(const Center& center, con
 }
 
 template <typename Double>
-HyperbolicGeometryPolicy<Double>::CellAnnulusRegion HyperbolicGeometryPolicy<Double>::MakeCellAnnulusRegion(
-    const SInt annulus_id, const SInt first_cell, const SInt end_cell) const {
-    if (annulus_id >= gen_.total_annuli_) {
-        throw std::out_of_range("MakeCellAnnulusRegion: invalid annulus");
-    }
-
-    const SInt total_cells = gen_.global_cells_per_annulus_[annulus_id];
-
-    if (first_cell >= end_cell || end_cell > total_cells) {
-        throw std::logic_error("MakeCellAnnulusRegion: invalid cell interval");
-    }
-
-    const Double cell_width = Double{2.0 * M_PI} / static_cast<Double>(total_cells);
-
-    const Double min_phi = static_cast<Double>(first_cell) * cell_width;
-
-    const Double max_phi = static_cast<Double>(end_cell) * cell_width;
-
-    const Double min_r = gen_.annulus_min_r_[annulus_id];
-
-    const Double max_r = gen_.annulus_max_r_[annulus_id];
-
-    const auto box = poincare_geometry::ComputeCellAABB(min_r, max_r, min_phi, max_phi, gen_.cell_eps_);
-
-    return CellAnnulusRegion{
-        .annulus_id = annulus_id,
-        .first_cell = first_cell,
-        .end_cell   = end_cell,
-        .min_r      = min_r,
-        .max_r      = max_r,
-        .min_phi    = min_phi,
-        .max_phi    = max_phi,
-        .min_x      = box.min_x,
-        .max_x      = box.max_x,
-        .min_y      = box.min_y,
-        .max_y      = box.max_y,
-    };
-}
-
-template <typename Double>
-std::pair<
-    typename HyperbolicGeometryPolicy<Double>::CellAnnulusRegion,
-    typename HyperbolicGeometryPolicy<Double>::CellAnnulusRegion>
-HyperbolicGeometryPolicy<Double>::SplitCellAnnulusRegion(const CellAnnulusRegion& region) const {
-    if (region.end_cell - region.first_cell <= 1) {
-        throw std::logic_error("SplitCellAnnulusRegion: cannot split leaf region");
-    }
-
-    const SInt mid = region.first_cell + ((region.end_cell - region.first_cell) / 2);
-
-    CellAnnulusRegion left = MakeCellAnnulusRegion(region.annulus_id, region.first_cell, mid);
-
-    CellAnnulusRegion right = MakeCellAnnulusRegion(region.annulus_id, mid, region.end_cell);
-
-    return {std::move(left), std::move(right)};
-}
-
-template <typename Double>
-bool HyperbolicGeometryPolicy<Double>::IsLeaf(const CellAnnulusRegion& region) const {
-    return region.end_cell - region.first_cell == 1;
-}
-
-template <typename Double>
-CellBallRelation HyperbolicGeometryPolicy<Double>::ClassifyRegion(const CellAnnulusRegion& region) const {
-    if (region.min_r > center_r_ + gen_.current_hyperedge_radius_
-        || region.max_r < center_r_ - gen_.current_hyperedge_radius_) {
-        return CellBallRelation::OUTSIDE;
-    }
-    const poincare_geometry::AABB<Double> box{
-        .min_x = region.min_x,
-        .max_x = region.max_x,
-        .min_y = region.min_y,
-        .max_y = region.max_y,
-    };
-
-    if (poincare_geometry::AABBOutsideBall(box, ball_)) {
-        return CellBallRelation::OUTSIDE;
-    }
-
-    const Double max_delta = MaxAngularDistanceToInterval(center_phi_, region.min_phi, region.max_phi);
-
-    const Double cos_delta = std::cos(max_delta);
-
-    const Double min_cosh = std::cosh(region.min_r);
-    const Double min_sinh = std::sinh(region.min_r);
-
-    const Double max_cosh = std::cosh(region.max_r);
-    const Double max_sinh = std::sinh(region.max_r);
-
-    const Double cosh_d_min_r = (center_cosh_r_ * min_cosh) - (center_sinh_r_ * min_sinh * cos_delta);
-
-    if (cosh_d_min_r > radius_cosh_) {
-        return CellBallRelation::PARTIAL;
-    }
-
-    const Double cosh_d_max_r = (center_cosh_r_ * max_cosh) - (center_sinh_r_ * max_sinh * cos_delta);
-
-    if (cosh_d_max_r <= radius_cosh_) {
-        return CellBallRelation::INSIDE;
-    }
-
-    return CellBallRelation::PARTIAL;
-}
-
-template <typename Double>
-void HyperbolicGeometryPolicy<Double>::EmitInsideRegion(
-    const CellAnnulusRegion& region, std::vector<PinRange>& inside_ranges) const {
-    const SInt cells_per_chunk = gen_.global_cells_per_annulus_[region.annulus_id] / gen_.config_.k;
-
-    const SInt first_chunk = region.first_cell / cells_per_chunk;
-
-    const SInt last_chunk = (region.end_cell - 1) / cells_per_chunk;
-
-    for (SInt chunk_id = first_chunk; chunk_id <= last_chunk; ++chunk_id) {
-        const SInt chunk_first = chunk_id * cells_per_chunk;
-
-        const SInt chunk_end = chunk_first + cells_per_chunk;
-
-        const SInt first = std::max(region.first_cell, chunk_first);
-
-        const SInt end = std::min(region.end_cell, chunk_end);
-
-        EmitInsideChunkIntersection(region.annulus_id, chunk_id, first, end, inside_ranges);
-    }
-}
-
-template <typename Double>
-void HyperbolicGeometryPolicy<Double>::EmitInsideChunkIntersection(
-    const SInt annulus_id, const SInt chunk_id, const SInt first_global_cell, const SInt end_global_cell,
-    std::vector<PinRange>& inside_ranges) const {
-    const SInt cells_per_chunk = gen_.global_cells_per_annulus_[annulus_id] / gen_.config_.k;
-
-    const SInt chunk_first = chunk_id * cells_per_chunk;
-
-    const SInt chunk_end = chunk_first + cells_per_chunk;
-
-    //
-    // Entire chunk-annulus accepted.
-    //
-    if (first_global_cell == chunk_first && end_global_cell == chunk_end) {
-        typename GeneratorT::Annulus annulus;
-
-        if (gen_.IsLocalChunk(chunk_id)) {
-            const auto id = gen_.ComputeGlobalChunkId(annulus_id, chunk_id);
-
-            annulus = gen_.annuli_[id];
-        } else {
-            annulus = gen_.ReconstructChunkAnnulus(annulus_id, chunk_id).annulus;
-        }
-
-        const SInt size   = std::get<0>(annulus);
-        const SInt offset = std::get<4>(annulus);
-
-        if (size > 0) {
-            inside_ranges.push_back({
-                .begin = offset,
-                .end   = offset + size,
-            });
-        }
-
-        return;
-    }
-
-    //
-    // Only a boundary part of this chunk is accepted.
-    // Here we still need the cells.
-    //
-    const CellBlock& block = GetCellBlock(annulus_id, chunk_id);
-
-    for (SInt global_cell = first_global_cell; global_cell < end_global_cell; ++global_cell) {
-        const SInt local_cell = global_cell - chunk_first;
-
-        const auto& stored_cell = block.cells[static_cast<std::size_t>(local_cell)];
-
-        const SInt size   = std::get<0>(stored_cell);
-        const SInt offset = std::get<4>(stored_cell);
-
-        if (size > 0) {
-            inside_ranges.push_back({
-                .begin = offset,
-                .end   = offset + size,
-            });
-        }
-    }
-}
-
-template <typename Double>
-void HyperbolicGeometryPolicy<Double>::TraverseCandidateRegion(
-    const CellAnnulusRegion& region, std::vector<Cell>& cells, std::vector<PinRange>& inside_ranges,
-    CandidateCollector& collector) {
-    gen_.AddTraversalOperations(1);
-#ifdef KAGEN_ENABLE_HYPER_INSTRUMENTATION
-    ++cell_annulus_region_visits_;
-#endif
-
-    const auto relation = ClassifyRegion(region);
-
-    if (relation == CellBallRelation::OUTSIDE) {
-        return;
-    }
-
-    if (relation == CellBallRelation::INSIDE) {
-        EmitInsideRegion(region, inside_ranges);
-        return;
-    }
-
-    if (IsLeaf(region)) {
-        collector.AddLeafCell(region, cells);
-        return;
-    }
-
-    auto [left, right] = SplitCellAnnulusRegion(region);
-
-    TraverseCandidateRegion(left, cells, inside_ranges, collector);
-    TraverseCandidateRegion(right, cells, inside_ranges, collector);
-}
-
-template <typename Double>
-void HyperbolicGeometryPolicy<Double>::TraverseCandidateRegion(
-    const CellRegion& region, std::vector<Cell>& cells, std::vector<PinRange>& inside_ranges,
-    CandidateCollector& collector) {
-    gen_.AddTraversalOperations(1);
-#ifdef KAGEN_ENABLE_HYPER_INSTRUMENTATION
-    ++cell_region_visits_;
-#endif
-
-    const auto relation = ClassifyRegion(region);
-
-    if (relation == CellBallRelation::OUTSIDE) {
-        return;
-    }
-
-    if (relation == CellBallRelation::INSIDE) {
-        EmitInsideRegion(region, inside_ranges);
-        return;
-    }
-
-    if (region.first_annulus != region.last_annulus) {
-        auto [inner, outer] = SplitRegionRadially(region);
-
-        TraverseCandidateRegion(inner, cells, inside_ranges, collector);
-        TraverseCandidateRegion(outer, cells, inside_ranges, collector);
-        return;
-    }
-
-    collector.TraverseSingleAnnulus(region.first_annulus, cells, inside_ranges);
-}
-
-template <typename Double>
 Double
 HyperbolicGeometryPolicy<Double>::AllowedHalfAngleForAnnulus(const Double /*center_r*/, const SInt annulus_id) const {
     const Double min_r = gen_.annulus_min_r_[annulus_id];
@@ -792,23 +285,6 @@ HyperbolicGeometryPolicy<Double>::AllowedHalfAngleForAnnulus(const Double /*cent
     }
 
     return reach;
-}
-
-template <typename Double>
-void HyperbolicGeometryPolicy<Double>::CandidateCollector::CollectRadialHierarchy(
-    const Center& center, const Double radius, std::vector<Cell>& cells, std::vector<PinRange>& ranges) {
-    cells.clear();
-    seen_candidate_cells_.clear();
-
-    const auto [first_annulus, last_annulus] = policy.ReachableAnnulusRange(center, radius);
-
-    if (first_annulus > last_annulus) {
-        return;
-    }
-
-    const CellRegion root = policy.MakeRegion(first_annulus, last_annulus, Double{0.0}, Double{2.0 * M_PI});
-
-    policy.TraverseCandidateRegion(root, cells, ranges, *this);
 }
 
 template <typename Double>
@@ -990,20 +466,11 @@ const Hyper_Hyperbolic<Double>::VertexBlock& HyperbolicGeometryPolicy<Double>::E
 template <typename Double>
 const HyperbolicGeometryPolicy<Double>::CachedExactCell&
 HyperbolicGeometryPolicy<Double>::ExactRemoteCell(const Cell& cell) const {
-#ifdef KAGEN_ENABLE_HYPER_INSTRUMENTATION
-    RecordRemoteAccess(cell.global_cell_id);
-#endif
     auto it = exact_vertices_.find(cell.global_cell_id);
     if (it != exact_vertices_.end()) {
-#ifdef KAGEN_ENABLE_HYPER_INSTRUMENTATION
-        ++exact_remote_cache_hits_;
-#endif
         exact_lru_.splice(exact_lru_.begin(), exact_lru_, exact_lru_pos_[cell.global_cell_id]);
         return it->second;
     }
-#ifdef KAGEN_ENABLE_HYPER_INSTRUMENTATION
-    ++exact_remote_cache_misses_;
-#endif
     auto [inserted_it, inserted] = exact_vertices_.emplace(cell.global_cell_id, CachedExactCell{});
 
     exact_lru_.push_front(cell.global_cell_id);
@@ -1021,17 +488,11 @@ HyperbolicGeometryPolicy<Double>::ExactRemoteCell(const Cell& cell) const {
     gen_.GenerateVertices(cell.annulus_id, cell.chunk_id, cell.cell_id, block.annulus, stored_cell, cached.vertices);
 
     exact_remote_cached_bytes_ += ExactCellBytes(cached.vertices);
-#ifdef KAGEN_ENABLE_HYPER_INSTRUMENTATION
-    exact_remote_cached_vertices_ += static_cast<SInt>(cached.vertices.size());
-#endif
     while (exact_remote_cached_bytes_ > exact_remote_cache_budget_ && exact_vertices_.size() > 1) {
         const SInt victim = exact_lru_.back();
 
         const auto victim_it = exact_vertices_.find(victim);
         if (victim_it != exact_vertices_.end()) {
-#ifdef KAGEN_ENABLE_HYPER_INSTRUMENTATION
-            exact_remote_cached_vertices_ -= static_cast<SInt>(victim_it->second.vertices.size());
-#endif
             exact_remote_cached_bytes_ -= ExactCellBytes(victim_it->second.vertices);
             exact_vertices_.erase(victim_it);
         }
@@ -1047,71 +508,6 @@ template <typename Double>
 bool HyperbolicGeometryPolicy<Double>::IsLocalCell(const Cell& cell) const {
     return gen_.IsLocalChunk(cell.chunk_id);
 }
-
-#ifdef KAGEN_ENABLE_HYPER_INSTRUMENTATION
-template <typename Double>
-void HyperbolicGeometryPolicy<Double>::RecordRemoteAccess(const SInt global_cell_id) const {
-    const SInt t = ++exact_remote_access_counter_;
-
-    auto it = exact_remote_last_access_.find(global_cell_id);
-    if (it == exact_remote_last_access_.end()) {
-        exact_remote_last_access_[global_cell_id] = t;
-        return;
-    }
-
-    const SInt distance = t - it->second;
-    it->second          = t;
-
-    ++exact_remote_reuse_count_;
-    exact_remote_reuse_distance_sum_ += distance;
-    exact_remote_reuse_distance_max_ = std::max(exact_remote_reuse_distance_max_, distance);
-
-    if (distance <= 1) {
-        ++exact_remote_reuse_distance_le_1_;
-    } else if (distance <= 4) {
-        ++exact_remote_reuse_distance_le_4_;
-    } else if (distance <= 16) {
-        ++exact_remote_reuse_distance_le_16_;
-    } else {
-        ++exact_remote_reuse_distance_gt_16_;
-    }
-}
-
-template <typename Double>
-void HyperbolicGeometryPolicy<Double>::PrintExactCacheStats() const {
-    std::cerr << " exact_remote_hits=" << exact_remote_cache_hits_
-              << " exact_remote_misses=" << exact_remote_cache_misses_
-              << " exact_remote_cached_vertices=" << exact_remote_cached_vertices_
-              << " exact_remote_cached_bytes=" << exact_remote_cached_bytes_
-              << " exact_remote_cache_budget=" << exact_remote_cache_budget_ << '\n';
-
-    const double avg_reuse = (exact_remote_reuse_count_ != 0u) ? static_cast<double>(exact_remote_reuse_distance_sum_)
-                                                                     / static_cast<double>(exact_remote_reuse_count_)
-                                                               : 0.0;
-
-    std::cerr << " remote_reuse_count=" << exact_remote_reuse_count_ << " remote_reuse_avg=" << avg_reuse
-              << " remote_reuse_max=" << exact_remote_reuse_distance_max_
-              << " reuse<=1=" << exact_remote_reuse_distance_le_1_ << " reuse<=4=" << exact_remote_reuse_distance_le_4_
-              << " reuse<=16=" << exact_remote_reuse_distance_le_16_
-              << " reuse>16=" << exact_remote_reuse_distance_gt_16_ << '\n';
-
-    std::cerr << " cell_block_count=" << cell_blocks_.size() << " cell_block_cached_bytes=" << cell_block_cached_bytes_
-              << " cell_block_cache_budget=" << cell_block_cache_budget_ << '\n';
-
-    std::cerr << "[HyperRHG capacity]"
-              << " edge_offsets=" << gen_.hypergraph_.hyperedge_offsets.capacity()
-              << " pins=" << gen_.hypergraph_.hyperedge_pins.capacity()
-              << " pin_ranges=" << gen_.hypergraph_.hyperedge_ranges.capacity()
-              << " range_offsets=" << gen_.hypergraph_.hyperedge_range_offsets.capacity() << '\n';
-
-    std::cerr << "[HyperRHG maps]"
-              << " cells_size=" << gen_.cells_.size() << " cells_buckets=" << gen_.cells_.bucket_count()
-              << " center_cells_size=" << gen_.center_cells_.size()
-              << " center_cells_buckets=" << gen_.center_cells_.bucket_count()
-              << " vertices_size=" << gen_.vertices_.size() << " vertices_buckets=" << gen_.vertices_.bucket_count()
-              << " annuli_size=" << gen_.annuli_.size() << " center_annuli_size=" << gen_.center_annuli_.size() << '\n';
-}
-#endif
 
 template <typename Double>
 bool HyperbolicGeometryPolicy<Double>::IsInsideHyperbolicBallFast(const Vertex& vertex) const {

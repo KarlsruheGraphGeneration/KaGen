@@ -91,9 +91,6 @@ void HyperGNP::GenerateCSR() {
     }
 
     {
-#ifdef KAGEN_ENABLE_HYPER_INSTRUMENTATION
-        ScopedMPITimer timer(instrumentation_.input_seconds);
-#endif
         LoadSizeDistributionInputs();
         SelectProbabilityMode();
     }
@@ -113,32 +110,19 @@ void HyperGNP::GenerateCSR() {
     const SInt upper_bound = EffectiveUpperBound(hard_upper_bound, lower_bound);
 
     if (probs_type_ == ProbabilityMode::EdgeAndPinBudget) {
-#ifdef KAGEN_ENABLE_HYPER_INSTRUMENTATION
-        ScopedMPITimer timer(instrumentation_.budget_seconds);
-#endif
         GenerateBudgetSizeCounts(lower_bound, hard_upper_bound);
     }
 
     std::vector<HGNPSizePlan> plan;
     {
-#ifdef KAGEN_ENABLE_HYPER_INSTRUMENTATION
-        ScopedMPITimer timer(instrumentation_.planning_seconds);
-#endif
         plan = BuildGenerationPlan(lower_bound, upper_bound);
     }
 
     {
-#ifdef KAGEN_ENABLE_HYPER_INSTRUMENTATION
-        ScopedMPITimer timer(instrumentation_.reserve_seconds);
-#endif
         ReserveCSRForPlan(plan);
     }
 
-
     {
-#ifdef KAGEN_ENABLE_HYPER_INSTRUMENTATION
-        ScopedMPITimer timer(instrumentation_.generation_seconds);
-#endif
         GenerateHyperedgesFromPlan(plan);
     }
 
@@ -191,10 +175,6 @@ void HyperGNP::GenerateHyperedgesFromSizePlan(const HGNPSizePlan& entry) {
     ExactFixedCountHyperedgeGenerator fixed_count_generator(
         config_, entry.partition_id, config_.k, rng_, mersenne_, hypergraph_, memory_stats_, floyd_scratch_,
         debug_logger_ ? &*debug_logger_ : nullptr, &next_debug_hyperedge_id_
-#ifdef KAGEN_ENABLE_HYPER_INSTRUMENTATION
-        ,
-        &instrumentation_
-#endif
     );
 
     fixed_count_generator.Generate(
@@ -213,12 +193,6 @@ void HyperGNP::GenerateApproxHyperedgesFromPlan(const HGNPSizePlan& entry) {
     LogBinomCache cache(entry.hyperedge_size, cache_size);
 
     cache.InitializeRange(config_.n, entry.range.begin, entry.range.end);
-#ifdef KAGEN_ENABLE_HYPER_INSTRUMENTATION
-    instrumentation_.cache_init_seconds += MPI_Wtime() - cache_start;
-
-    instrumentation_.max_cache_initial_reserve =
-        std::max<std::uint64_t>(instrumentation_.max_cache_initial_reserve, cache_size);
-#endif
     std::vector<SInt> pins;
     pins.reserve(static_cast<std::size_t>(entry.hyperedge_size));
 
@@ -229,317 +203,6 @@ void HyperGNP::GenerateApproxHyperedgesFromPlan(const HGNPSizePlan& entry) {
     mersenne_.RandomInit(edge_seed);
 
     GenerateLocalHyperedges(entry, edge_seed, cache, pins, seen);
-
-#ifdef KAGEN_ENABLE_HYPER_INSTRUMENTATION
-    const LogBinomCacheStats& stats = cache.stats;
-
-    instrumentation_.cache_map_calls += stats.map_calls;
-
-    instrumentation_.cache_map_hits += stats.map_hits;
-
-    instrumentation_.cache_map_misses += stats.map_misses;
-
-    instrumentation_.cache_map_inserts += stats.map_inserts;
-
-    instrumentation_.cache_candidate_calls += stats.candidate_calls;
-
-    instrumentation_.cache_candidate_exact_hits += stats.candidate_exact_hits;
-
-    instrumentation_.cache_candidate_recurrence_hits += stats.candidate_recurrence_hits;
-
-    instrumentation_.cache_candidate_direct_evals += stats.candidate_direct_evals;
-
-    instrumentation_.cache_candidate_below_range += stats.candidate_below_range;
-
-    instrumentation_.cache_candidate_distance_sum += stats.candidate_distance_sum;
-
-    instrumentation_.cache_candidate_max_distance =
-        std::max(instrumentation_.cache_candidate_max_distance, stats.candidate_max_distance);
-
-    instrumentation_.cache_candidate_distance_observations += stats.candidate_distance_observations;
-
-    instrumentation_.cache_backward_steps += stats.backward_steps;
-
-    instrumentation_.cache_forward_steps += stats.forward_steps;
-
-    instrumentation_.cache_max_size = std::max(instrumentation_.cache_max_size, stats.max_size);
-
-    const std::uint64_t total_calls = stats.map_calls + stats.candidate_calls;
-
-    if (total_calls > 0) {
-        instrumentation_.cache_min_key = std::min(instrumentation_.cache_min_key, stats.min_key);
-
-        instrumentation_.cache_max_key = std::max(instrumentation_.cache_max_key, stats.max_key);
-    }
-#endif
-}
-
-void HyperGNP::FinalizeCSR([[maybe_unused]] MPI_Comm comm) {
-#ifdef KAGEN_ENABLE_HYPER_INSTRUMENTATION
-    std::cerr << "rank=" << rank_ << " pid=" << getpid() << " cpu=" << sched_getcpu() << '\n';
-    struct TimingRow {
-        const char* name;
-        double HGNPInstrumentation::* member;
-    };
-
-    constexpr std::array timing_rows{
-        TimingRow{"Input", &HGNPInstrumentation::input_seconds},
-        TimingRow{"Budget", &HGNPInstrumentation::budget_seconds},
-        TimingRow{"Planning", &HGNPInstrumentation::planning_seconds},
-        TimingRow{"  Boundaries", &HGNPInstrumentation::boundary_seconds},
-        TimingRow{"  Exact population", &HGNPInstrumentation::population_seconds},
-        TimingRow{"  Count sampling", &HGNPInstrumentation::count_sampling_seconds},
-        TimingRow{"Reserve", &HGNPInstrumentation::reserve_seconds},
-        TimingRow{"Generation", &HGNPInstrumentation::generation_seconds},
-        TimingRow{"  Cache init", &HGNPInstrumentation::cache_init_seconds},
-        TimingRow{"  Minimum sampling", &HGNPInstrumentation::minimum_sample_seconds},
-        TimingRow{"  Pin sampling", &HGNPInstrumentation::pin_sample_seconds},
-        TimingRow{"  Duplicate checking", &HGNPInstrumentation::duplicate_check_seconds},
-        TimingRow{"  CSR writes", &HGNPInstrumentation::csr_write_seconds},
-    };
-
-    if (rank_ == 0) {
-        std::cout << "\nHGNP instrumentation:\n"
-                  << std::left << std::setw(24) << "Phase" << std::right << std::setw(12) << "Min" << std::setw(12)
-                  << "Mean" << std::setw(12) << "Max" << std::setw(12) << "Max/Mean" << '\n';
-    }
-
-    for (const auto& row: timing_rows) {
-        const double local = instrumentation_.*(row.member);
-
-        double minimum = 0.0;
-        double maximum = 0.0;
-        double sum     = 0.0;
-
-        MPI_Reduce(&local, &minimum, 1, MPI_DOUBLE, MPI_MIN, 0, comm);
-        MPI_Reduce(&local, &sum, 1, MPI_DOUBLE, MPI_SUM, 0, comm);
-        MPI_Reduce(&local, &maximum, 1, MPI_DOUBLE, MPI_MAX, 0, comm);
-
-        if (rank_ == 0) {
-            const double mean = sum / static_cast<double>(size_);
-
-            const double imbalance = mean > 0.0 ? maximum / mean : 0.0;
-
-            std::cout << std::left << std::setw(24) << row.name << std::right << std::fixed << std::setprecision(6)
-                      << std::setw(12) << minimum << std::setw(12) << mean << std::setw(12) << maximum << std::setw(12)
-                      << imbalance << '\n';
-        }
-    }
-
-    auto reduce_sum_u64 = [&](const std::uint64_t local) {
-        std::uint64_t global = 0;
-
-        MPI_Reduce(&local, &global, 1, MPI_UINT64_T, MPI_SUM, 0, comm);
-
-        return global;
-    };
-
-    auto reduce_max_u64 = [&](const std::uint64_t local) {
-        std::uint64_t global = 0;
-
-        MPI_Reduce(&local, &global, 1, MPI_UINT64_T, MPI_MAX, 0, comm);
-
-        return global;
-    };
-
-    auto reduce_min_sint = [&](const SInt local) {
-        SInt global = 0;
-
-        MPI_Reduce(&local, &global, 1, MPI_UINT64_T, MPI_MIN, 0, comm);
-
-        return global;
-    };
-
-    auto reduce_max_sint = [&](const SInt local) {
-        SInt global = 0;
-
-        MPI_Reduce(&local, &global, 1, MPI_UINT64_T, MPI_MAX, 0, comm);
-
-        return global;
-    };
-
-    const std::uint64_t active_sizes = reduce_sum_u64(instrumentation_.active_sizes);
-
-    const std::uint64_t zero_count_sizes = reduce_sum_u64(instrumentation_.zero_count_sizes);
-
-    const std::uint64_t planned_edges = reduce_sum_u64(instrumentation_.planned_edges);
-
-    const std::uint64_t planned_pins = reduce_sum_u64(instrumentation_.planned_pins);
-
-    const std::uint64_t generated_edges = reduce_sum_u64(instrumentation_.generated_edges);
-
-    const std::uint64_t generated_pins = reduce_sum_u64(instrumentation_.generated_pins);
-
-    const std::uint64_t attempts = reduce_sum_u64(instrumentation_.attempts);
-
-    const std::uint64_t duplicate_rejects = reduce_sum_u64(instrumentation_.duplicate_rejects);
-
-    const std::uint64_t minimum_samples = reduce_sum_u64(instrumentation_.minimum_samples);
-
-    const std::uint64_t minimum_search_steps = reduce_sum_u64(instrumentation_.minimum_search_steps);
-
-    const std::uint64_t minimum_cache_gets = reduce_sum_u64(instrumentation_.minimum_cache_gets);
-
-    const std::uint64_t cache_map_calls = reduce_sum_u64(instrumentation_.cache_map_calls);
-
-    const std::uint64_t cache_map_hits = reduce_sum_u64(instrumentation_.cache_map_hits);
-
-    const std::uint64_t cache_map_misses = reduce_sum_u64(instrumentation_.cache_map_misses);
-
-    const std::uint64_t cache_map_inserts = reduce_sum_u64(instrumentation_.cache_map_inserts);
-
-    const std::uint64_t cache_candidate_calls = reduce_sum_u64(instrumentation_.cache_candidate_calls);
-
-    const std::uint64_t cache_candidate_exact_hits = reduce_sum_u64(instrumentation_.cache_candidate_exact_hits);
-
-    const std::uint64_t cache_candidate_recurrence_hits =
-        reduce_sum_u64(instrumentation_.cache_candidate_recurrence_hits);
-
-    const std::uint64_t cache_candidate_direct_evals = reduce_sum_u64(instrumentation_.cache_candidate_direct_evals);
-
-    const std::uint64_t cache_candidate_below_range = reduce_sum_u64(instrumentation_.cache_candidate_below_range);
-
-    const std::uint64_t cache_candidate_distance_sum = reduce_sum_u64(instrumentation_.cache_candidate_distance_sum);
-
-    const std::uint64_t cache_candidate_max_distance = reduce_max_u64(instrumentation_.cache_candidate_max_distance);
-
-    const std::uint64_t cache_candidate_distance_observations =
-        reduce_sum_u64(instrumentation_.cache_candidate_distance_observations);
-
-    const std::uint64_t cache_backward_steps = reduce_sum_u64(instrumentation_.cache_backward_steps);
-
-    const std::uint64_t cache_forward_steps = reduce_sum_u64(instrumentation_.cache_forward_steps);
-    const std::uint64_t cache_max_size      = reduce_max_u64(instrumentation_.cache_max_size);
-
-    const std::uint64_t max_cache_initial_reserve = reduce_max_u64(instrumentation_.max_cache_initial_reserve);
-
-    const std::uint64_t max_local_edges_for_size = reduce_max_u64(instrumentation_.max_local_edges_for_size);
-
-    const SInt cache_min_key = reduce_min_sint(instrumentation_.cache_min_key);
-
-    const SInt cache_max_key = reduce_max_sint(instrumentation_.cache_max_key);
-
-    if (rank_ != 0) {
-        return;
-    }
-
-    const auto safe_ratio = [](const std::uint64_t numerator, const std::uint64_t denominator) -> double {
-        return denominator > 0 ? static_cast<double>(numerator) / static_cast<double>(denominator) : 0.0;
-    };
-
-    const std::uint64_t cache_total_calls = cache_map_calls + cache_candidate_calls;
-
-    const std::uint64_t cache_total_direct_evals = cache_map_misses + cache_candidate_direct_evals;
-
-    const std::uint64_t cache_candidate_hits = cache_candidate_exact_hits + cache_candidate_recurrence_hits;
-
-    const std::uint64_t recurrence_steps = cache_backward_steps + cache_forward_steps;
-
-    const bool has_cache_keys = cache_total_calls > 0 && cache_min_key != std::numeric_limits<SInt>::max();
-
-    std::cout << "\nHGNP work statistics:\n";
-
-    std::cout << "  Active size/rank entries:       " << active_sizes << '\n';
-    std::cout << "  Zero-count size/rank entries:   " << zero_count_sizes << '\n';
-    std::cout << "  Planned edges:                  " << planned_edges << '\n';
-    std::cout << "  Generated edges:                " << generated_edges << '\n';
-    std::cout << "  Planned pins:                   " << planned_pins << '\n';
-    std::cout << "  Generated pins:                 " << generated_pins << '\n';
-    std::cout << "  Maximum local edges for size:   " << max_local_edges_for_size << '\n';
-    std::cout << "  Attempts:                       " << attempts << '\n';
-    std::cout << "  Attempts per generated edge:    " << std::fixed << std::setprecision(6)
-              << safe_ratio(attempts, generated_edges) << '\n';
-    std::cout << "  Duplicate rejects:              " << duplicate_rejects << '\n';
-    std::cout << "  Duplicate rejection rate:       " << safe_ratio(duplicate_rejects, attempts) << '\n';
-
-    std::cout << "\nMinimum sampler:\n";
-    std::cout << "  Samples:                        " << minimum_samples << '\n';
-    std::cout << "  Search steps:                   " << minimum_search_steps << '\n';
-    std::cout << "  Search steps per sample:        " << safe_ratio(minimum_search_steps, minimum_samples) << '\n';
-    std::cout << "  Predicate cache gets:           " << minimum_cache_gets << '\n';
-    std::cout << "  Predicate cache gets/sample:    " << safe_ratio(minimum_cache_gets, minimum_samples) << '\n';
-
-    std::cout << "\nLogBinomCache map:\n";
-
-    std::cout << "  Calls:                          " << cache_map_calls << '\n';
-
-    std::cout << "  Hits:                           " << cache_map_hits << '\n';
-
-    std::cout << "  Misses:                         " << cache_map_misses << '\n';
-
-    std::cout << "  Hit rate:                       " << safe_ratio(cache_map_hits, cache_map_calls) << '\n';
-
-    std::cout << "  Miss rate:                      " << safe_ratio(cache_map_misses, cache_map_calls) << '\n';
-
-    std::cout << "  Inserts:                        " << cache_map_inserts << '\n';
-
-    std::cout << "  Calls per generated edge:       " << safe_ratio(cache_map_calls, generated_edges) << '\n';
-
-    std::cout << "  Misses per generated edge:      " << safe_ratio(cache_map_misses, generated_edges) << '\n';
-
-    std::cout << "  Inserts per generated edge:     " << safe_ratio(cache_map_inserts, generated_edges) << '\n';
-
-    std::cout << "\nLogBinomCache candidate cursor:\n";
-
-    std::cout << "  Calls:                          " << cache_candidate_calls << '\n';
-
-    std::cout << "  Exact cursor hits:              " << cache_candidate_exact_hits << '\n';
-
-    std::cout << "  Recurrence hits:                " << cache_candidate_recurrence_hits << '\n';
-
-    std::cout << "  Total cursor hit rate:          " << safe_ratio(cache_candidate_hits, cache_candidate_calls)
-              << '\n';
-
-    std::cout << "  Direct evaluations:             " << cache_candidate_direct_evals << '\n';
-
-    std::cout << "  Direct evaluation rate:         " << safe_ratio(cache_candidate_direct_evals, cache_candidate_calls)
-              << '\n';
-
-    std::cout << "  Below-range requests:           " << cache_candidate_below_range << '\n';
-
-    std::cout << "  Average cursor distance:        "
-              << safe_ratio(cache_candidate_distance_sum, cache_candidate_distance_observations) << '\n';
-
-    std::cout << "  Maximum cursor distance:        " << cache_candidate_max_distance << '\n';
-
-    std::cout << "  Forward recurrence steps:       " << cache_forward_steps << '\n';
-
-    std::cout << "  Backward recurrence steps:      " << cache_backward_steps << '\n';
-
-    std::cout << "  Recurrence steps per hit:       " << safe_ratio(recurrence_steps, cache_candidate_recurrence_hits)
-              << '\n';
-
-    std::cout << "\nLogBinomCache storage:\n";
-
-    std::cout << "  Total calls:                    " << cache_total_calls << '\n';
-
-    std::cout << "  Total direct evaluations:       " << cache_total_direct_evals << '\n';
-
-    std::cout << "  Maximum live entries:           " << cache_max_size << '\n';
-
-    std::cout << "  Maximum reserved capacity:      " << max_cache_initial_reserve << '\n';
-
-    std::cout << "  Maximum size/capacity ratio:    " << safe_ratio(cache_max_size, max_cache_initial_reserve) << '\n';
-
-    if (has_cache_keys) {
-        std::cout << "  Minimum accessed key:           " << cache_min_key << '\n';
-
-        std::cout << "  Maximum accessed key:           " << cache_max_key << '\n';
-
-        std::cout << "  Accessed key span:              " << cache_max_key - cache_min_key + 1 << '\n';
-    } else {
-        std::cout << "  Accessed key range:             n/a\n";
-    }
-
-    if (planned_edges != generated_edges) {
-        std::cout << "  WARNING: planned/generated edge mismatch\n";
-    }
-
-    if (planned_pins != generated_pins) {
-        std::cout << "  WARNING: planned/generated pin mismatch\n";
-    }
-
-#endif
 }
 
 // #### Size /Probability Setup ####
@@ -701,10 +364,6 @@ void HyperGNP::PrepareSampledExactPlan(HGNPSizePlan& entry, const double probabi
 
     CountInt local_population;
     {
-#ifdef KAGEN_ENABLE_HYPER_INSTRUMENTATION
-        ScopedMPITimer timer(instrumentation_.population_seconds);
-#endif
-
         local_population = MinRangeMassExact(min_begin, min_end, config_.n, k);
     }
 
@@ -714,18 +373,10 @@ void HyperGNP::PrepareSampledExactPlan(HGNPSizePlan& entry, const double probabi
 
     SInt local_m;
     {
-#ifdef KAGEN_ENABLE_HYPER_INSTRUMENTATION
-        ScopedMPITimer timer(instrumentation_.count_sampling_seconds);
-#endif
-
         local_m = SampleExactEdgeCount(local_population, probability, LocalCountSeed(k, entry.partition_id));
     }
 
     entry.range.local_m = local_m;
-#ifdef KAGEN_ENABLE_HYPER_INSTRUMENTATION
-    instrumentation_.max_local_edges_for_size =
-        std::max<std::uint64_t>(instrumentation_.max_local_edges_for_size, static_cast<std::uint64_t>(local_m));
-#endif
 }
 
 void HyperGNP::PrepareUnderflowExactPlan(HGNPSizePlan& entry, const double expected_count) {
@@ -803,11 +454,6 @@ void HyperGNP::PrepareUnderflowExactPlan(HGNPSizePlan& entry, const double expec
     }
 
     entry.range.local_m = rng_.GeneratePoisson(LocalCountSeed(k, entry.partition_id), lambda);
-
-#ifdef KAGEN_ENABLE_HYPER_INSTRUMENTATION
-    instrumentation_.max_local_edges_for_size = std::max<std::uint64_t>(
-        instrumentation_.max_local_edges_for_size, static_cast<std::uint64_t>(entry.range.local_m));
-#endif
 }
 
 SInt HyperGNP::SampleExactEdgeCount(const CountInt& population, const double probability, const SInt seed) {
@@ -1031,21 +677,7 @@ bool HyperGNP::AppendSizePlanIfNeeded(
                     }
 
                     if (entry.range.local_m > 0) {
-#ifdef KAGEN_ENABLE_HYPER_INSTRUMENTATION
-                        ++instrumentation_.active_sizes;
-
-                        instrumentation_.planned_edges += static_cast<std::uint64_t>(entry.range.local_m);
-
-                        instrumentation_.planned_pins += static_cast<std::uint64_t>(entry.range.local_m)
-                                                         * static_cast<std::uint64_t>(hyperedge_size);
-#endif
-
                         plan.push_back(std::move(entry));
-
-#ifdef KAGEN_ENABLE_HYPER_INSTRUMENTATION
-                    } else {
-                        ++instrumentation_.zero_count_sizes;
-#endif
                     }
                 }
 
@@ -1070,20 +702,7 @@ bool HyperGNP::AppendSizePlanIfNeeded(
         HGNPSizePlan entry = PrepareSizePlan(hyperedge_size, probability, partition_id);
 
         if (entry.range.local_m > 0) {
-#ifdef KAGEN_ENABLE_HYPER_INSTRUMENTATION
-            ++instrumentation_.active_sizes;
-
-            instrumentation_.planned_edges += static_cast<std::uint64_t>(entry.range.local_m);
-
-            instrumentation_.planned_pins +=
-                static_cast<std::uint64_t>(entry.range.local_m) * static_cast<std::uint64_t>(hyperedge_size);
-#endif
-
             plan.push_back(std::move(entry));
-#ifdef KAGEN_ENABLE_HYPER_INSTRUMENTATION
-        } else {
-            ++instrumentation_.zero_count_sizes;
-#endif
         }
     }
     return true;
@@ -1332,15 +951,9 @@ void HyperGNP::SetLocalVertexRange() {
 }
 
 std::pair<SInt, SInt> HyperGNP::LocalMinOwnerRange(const SInt hyperedge_size, const SInt partition_id) const {
-#ifdef KAGEN_ENABLE_HYPER_INSTRUMENTATION
-    const double start = MPI_Wtime();
-#endif
     const SInt begin = FindMinBoundaryByMass(config_.n, hyperedge_size, partition_id, config_.k);
 
     const SInt end = FindMinBoundaryByMass(config_.n, hyperedge_size, partition_id + 1, config_.k);
-#ifdef KAGEN_ENABLE_HYPER_INSTRUMENTATION
-    instrumentation_.boundary_seconds += MPI_Wtime() - start;
-#endif
     return {begin, end};
 }
 
@@ -1381,23 +994,11 @@ void HyperGNP::GenerateLocalHyperedges(
             bool accepted = true;
 
             if (!config_.allow_duplicates) {
-#ifdef KAGEN_ENABLE_HYPER_INSTRUMENTATION
-                const double duplicate_start = MPI_Wtime();
-#endif
-
                 accepted = seen.insert(FingerprintPins(pins)).second;
-
-#ifdef KAGEN_ENABLE_HYPER_INSTRUMENTATION
-                instrumentation_.duplicate_check_seconds += MPI_Wtime() - duplicate_start;
-#endif
             }
 
             if (!accepted) {
                 ++duplicate_rejections;
-
-#ifdef KAGEN_ENABLE_HYPER_INSTRUMENTATION
-                ++instrumentation_.duplicate_rejects;
-#endif
 
                 if (sampling_attempts > max_attempts) {
                     throw ConfigurationError("HGNP sampling exceeded attempt limit");
@@ -1406,18 +1007,7 @@ void HyperGNP::GenerateLocalHyperedges(
                 continue;
             }
 
-#ifdef KAGEN_ENABLE_HYPER_INSTRUMENTATION
-            const double write_start = MPI_Wtime();
-#endif
-
             PushUncompressedHyperedge(hypergraph_, memory_stats_, pins);
-
-#ifdef KAGEN_ENABLE_HYPER_INSTRUMENTATION
-            instrumentation_.csr_write_seconds += MPI_Wtime() - write_start;
-            ++instrumentation_.generated_edges;
-            instrumentation_.generated_pins += static_cast<std::uint64_t>(pins.size());
-            instrumentation_.attempts += sampling_attempts;
-#endif
 
             ++generated;
 
@@ -1455,24 +1045,13 @@ void HyperGNP::SampleLocalHyperedgeInto(
     SInt minimum_vertex;
 
     {
-#ifdef KAGEN_ENABLE_HYPER_INSTRUMENTATION
-        ScopedMPITimer timer(instrumentation_.minimum_sample_seconds);
-#endif
         minimum_vertex = SampleMinimumImplicit(
             local_min_begin, local_min_end, config_.n, hyperedge_size, rng_, edge_seed, log_binom_cache,
             &minimum_search_steps, &minimum_cache_gets);
     }
-#ifdef KAGEN_ENABLE_HYPER_INSTRUMENTATION
-    ++instrumentation_.minimum_samples;
-    instrumentation_.minimum_search_steps += minimum_search_steps;
-    instrumentation_.minimum_cache_gets += minimum_cache_gets;
-#endif
     pins.push_back(minimum_vertex);
 
     {
-#ifdef KAGEN_ENABLE_HYPER_INSTRUMENTATION
-        ScopedMPITimer timer(instrumentation_.pin_sample_seconds);
-#endif
         FloydSampleInto(
             minimum_vertex + 1, config_.n - minimum_vertex - 1, hyperedge_size - 1, mersenne_, pins, floyd_scratch_, 1);
     }

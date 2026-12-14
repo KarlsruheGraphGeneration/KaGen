@@ -13,11 +13,7 @@
 #include <vector>
 
 namespace kagen {
-
 HyperRGG2DPolicy::HyperRGG2DPolicy(HyperRGG2D& generator) : gen_(&generator), rng_(RNGWrapper(generator.config_)) {
-#ifdef KAGEN_ENABLE_HYPER_INSTRUMENTATION
-    local_exact_last_access_.set_empty_key(std::numeric_limits<SInt>::max());
-#endif
 }
 
 void HyperRGG2DPolicy::AddCenter(
@@ -270,302 +266,6 @@ HyperRGG2DPolicy::CellBounds HyperRGG2DPolicy::GetCellBounds(const Cell& cell) c
     };
 }
 
-#ifdef KAGEN_ENABLE_HIERARCHICAL_CELLS
-
-HyperRGG2DPolicy::CellBounds HyperRGG2DPolicy::GetCellRegionBounds(const CellRegion& region) const {
-    SInt chunk_x;
-    SInt chunk_y;
-
-    gen_->Decode(region.chunk_id, chunk_x, chunk_y);
-
-    const SInt global_start_x = chunk_x * gen_->cells_per_dim_ + region.start_x;
-
-    const SInt global_start_y = chunk_y * gen_->cells_per_dim_ + region.start_y;
-
-    const double h = 1.0 / static_cast<double>(gen_->SafeTotalCellsPerDim());
-
-    return {
-        .min_x = static_cast<double>(global_start_x) * h,
-
-        .max_x = static_cast<double>(global_start_x + region.columns) * h,
-
-        .min_y = static_cast<double>(global_start_y) * h,
-
-        .max_y = static_cast<double>(global_start_y + region.rows) * h,
-    };
-}
-
-CellBallRelation
-HyperRGG2DPolicy::ClassifyCellRegion(const Center& center, const LPFloat radius, const CellRegion& region) const {
-    const CellBounds bounds = GetCellRegionBounds(region);
-
-    const LPFloat radius_sq = radius * radius;
-
-    const LPFloat closest_x = std::clamp(center.x, bounds.min_x, bounds.max_x);
-
-    const LPFloat closest_y = std::clamp(center.y, bounds.min_y, bounds.max_y);
-
-    const LPFloat dx_min = center.x - closest_x;
-
-    const LPFloat dy_min = center.y - closest_y;
-
-    if (dx_min * dx_min + dy_min * dy_min > radius_sq) {
-        return CellBallRelation::OUTSIDE;
-    }
-
-    const LPFloat dx1 = center.x - bounds.min_x;
-
-    const LPFloat dx2 = center.x - bounds.max_x;
-
-    const LPFloat dy1 = center.y - bounds.min_y;
-
-    const LPFloat dy2 = center.y - bounds.max_y;
-
-    const LPFloat max_dist_sq = std::max(dx1 * dx1, dx2 * dx2) + std::max(dy1 * dy1, dy2 * dy2);
-
-    if (max_dist_sq <= radius_sq) {
-        return CellBallRelation::INSIDE;
-    }
-
-    return CellBallRelation::PARTIAL;
-}
-
-SInt HyperRGG2DPolicy::AddWholeCellRegion(const CellRegion& region, std::vector<PinRange>& ranges) const {
-    gen_->GenerateCells(region.chunk_id);
-
-    SInt total_added = 0;
-
-    for (SInt local_y = region.start_y; local_y < region.start_y + region.rows; ++local_y) {
-        bool have_vertices = false;
-
-        SInt range_begin = 0;
-        SInt range_end   = 0;
-
-        for (SInt local_x = region.start_x; local_x < region.start_x + region.columns; ++local_x) {
-            const SInt cell_id = gen_->EncodeCell(local_x, local_y);
-
-            const SInt global_cell_id = gen_->ComputeGlobalCellId(region.chunk_id, cell_id);
-
-            const auto it = gen_->cells_.find(global_cell_id);
-
-            //
-            // Empty cells are deliberately not stored by
-            // GenerateCells().
-            //
-            if (it == gen_->cells_.end()) {
-                continue;
-            }
-
-            const SInt size = std::get<0>(it->second);
-
-            const SInt offset = std::get<4>(it->second);
-
-            if (size <= 0) {
-                continue;
-            }
-
-            if (!have_vertices) {
-                range_begin = offset;
-
-                have_vertices = true;
-            }
-
-            range_end = offset + size;
-
-            total_added += size;
-        }
-
-        if (have_vertices) {
-            ranges.push_back({
-                .begin = range_begin,
-                .end   = range_end,
-            });
-        }
-    }
-
-    return total_added;
-}
-
-void HyperRGG2DPolicy::TraverseCellHierarchy(
-    const Center& center, const LPFloat radius, const CellRegion& region, std::vector<Cell>& partial_cells,
-    std::vector<PinRange>& ranges, bool& has_inside_region) const {
-    const CellBallRelation relation = ClassifyCellRegion(center, radius, region);
-
-    if (relation == CellBallRelation::OUTSIDE) {
-        return;
-    }
-
-    if (relation == CellBallRelation::INSIDE) {
-        AddWholeCellRegion(region, ranges);
-
-        has_inside_region = true;
-        return;
-    }
-
-    //
-    // PARTIAL 1×1 region:
-    // hand the individual cell back to the existing builder.
-    //
-    if (region.columns == 1 && region.rows == 1) {
-        SInt chunk_x;
-        SInt chunk_y;
-
-        gen_->Decode(region.chunk_id, chunk_x, chunk_y);
-
-        const SSInt global_cell_x = chunk_x * gen_->cells_per_dim_ + region.start_x;
-
-        const SSInt global_cell_y = chunk_y * gen_->cells_per_dim_ + region.start_y;
-
-        if (auto cell = TryMakeCell(global_cell_x, global_cell_y)) {
-            partial_cells.push_back(*cell);
-        }
-
-        return;
-    }
-    if (region.columns >= region.rows && region.columns > 1) {
-        const SInt left_columns = (region.columns + 1) / 2;
-
-        const SInt right_columns = region.columns - left_columns;
-
-        TraverseCellHierarchy(
-            center, radius,
-            {
-                .chunk_id = region.chunk_id,
-
-                .start_x = region.start_x,
-
-                .start_y = region.start_y,
-
-                .columns = left_columns,
-
-                .rows = region.rows,
-            },
-            partial_cells, ranges, has_inside_region);
-
-        if (right_columns > 0) {
-            TraverseCellHierarchy(
-                center, radius,
-                {
-                    .chunk_id = region.chunk_id,
-
-                    .start_x = region.start_x + left_columns,
-
-                    .start_y = region.start_y,
-
-                    .columns = right_columns,
-
-                    .rows = region.rows,
-                },
-                partial_cells, ranges, has_inside_region);
-        }
-
-        return;
-    }
-    const SInt upper_rows = (region.rows + 1) / 2;
-
-    const SInt lower_rows = region.rows - upper_rows;
-
-    TraverseCellHierarchy(
-        center, radius,
-        {
-            .chunk_id = region.chunk_id,
-
-            .start_x = region.start_x,
-
-            .start_y = region.start_y,
-
-            .columns = region.columns,
-
-            .rows = upper_rows,
-        },
-        partial_cells, ranges, has_inside_region);
-
-    if (lower_rows > 0) {
-        TraverseCellHierarchy(
-            center, radius,
-            {
-                .chunk_id = region.chunk_id,
-
-                .start_x = region.start_x,
-
-                .start_y = region.start_y + upper_rows,
-
-                .columns = region.columns,
-
-                .rows = lower_rows,
-            },
-            partial_cells, ranges, has_inside_region);
-    }
-}
-
-bool HyperRGG2DPolicy::HierarchicalCandidateCells(
-    const Center& center, const LPFloat radius, std::vector<Cell>& partial_cells, std::vector<PinRange>& ranges) const {
-    const SInt total_cells_per_dim = gen_->SafeTotalCellsPerDim();
-
-    const LPFloat cell_size = 1.0 / static_cast<LPFloat>(total_cells_per_dim);
-
-    SSInt min_cell_x = static_cast<SSInt>(std::floor((center.x - radius) / cell_size));
-
-    SSInt max_cell_x = static_cast<SSInt>(std::floor((center.x + radius) / cell_size));
-
-    SSInt min_cell_y = static_cast<SSInt>(std::floor((center.y - radius) / cell_size));
-
-    SSInt max_cell_y = static_cast<SSInt>(std::floor((center.y + radius) / cell_size));
-
-    min_cell_x = std::max<SSInt>(0, min_cell_x);
-
-    min_cell_y = std::max<SSInt>(0, min_cell_y);
-
-    max_cell_x = std::min<SSInt>(total_cells_per_dim - 1, max_cell_x);
-
-    max_cell_y = std::min<SSInt>(total_cells_per_dim - 1, max_cell_y);
-
-    if (min_cell_x > max_cell_x || min_cell_y > max_cell_y) {
-        return false;
-    }
-
-    const SInt first_chunk_x = static_cast<SInt>(min_cell_x) / gen_->cells_per_dim_;
-
-    const SInt last_chunk_x = static_cast<SInt>(max_cell_x) / gen_->cells_per_dim_;
-
-    const SInt first_chunk_y = static_cast<SInt>(min_cell_y) / gen_->cells_per_dim_;
-
-    const SInt last_chunk_y = static_cast<SInt>(max_cell_y) / gen_->cells_per_dim_;
-
-    bool has_inside_region = false;
-
-    for (SInt chunk_x = first_chunk_x; chunk_x <= last_chunk_x; ++chunk_x) {
-        for (SInt chunk_y = first_chunk_y; chunk_y <= last_chunk_y; ++chunk_y) {
-            const SInt chunk_id = gen_->Encode(chunk_x, chunk_y);
-
-            TraverseCellHierarchy(
-                center, radius,
-                {
-                    .chunk_id = chunk_id,
-
-                    .start_x = 0,
-                    .start_y = 0,
-
-                    .columns = gen_->cells_per_dim_,
-
-                    .rows = gen_->cells_per_dim_,
-                },
-                partial_cells, ranges, has_inside_region);
-        }
-    }
-    std::sort(partial_cells.begin(), partial_cells.end(), [](const Cell& a, const Cell& b) {
-        if (a.global_cell_x != b.global_cell_x) {
-            return a.global_cell_x < b.global_cell_x;
-        }
-
-        return a.global_cell_y < b.global_cell_y;
-    });
-
-    return has_inside_region;
-}
-
-#endif
-
 std::optional<HyperRGG2DPolicy::PartialCellSample>
 HyperRGG2DPolicy::PreparePartialCellSample(const Cell& cell, const double coverage) const {
     const auto stored = TryGetStoredCell(cell);
@@ -663,10 +363,6 @@ const std::vector<Vertex>& HyperRGG2DPolicy::ExactVerticesByX(const Cell& cell) 
         auto it = gen_->vertices_.find(cell.global_cell_id);
 
         if (it != gen_->vertices_.end()) {
-#ifdef KAGEN_ENABLE_HYPER_INSTRUMENTATION
-            RecordLocalExactAccess(cell.global_cell_id);
-#endif
-
             auto [_, inserted] = local_vertices_sorted_by_x_.insert(cell.global_cell_id);
 
             if (inserted) {
@@ -684,17 +380,9 @@ const std::vector<Vertex>& HyperRGG2DPolicy::ExactVerticesByX(const Cell& cell) 
 }
 
 const HyperRGG2DPolicy::CachedExactCell& HyperRGG2DPolicy::ExactRemoteCell(const Cell& cell) const {
-#ifdef KAGEN_ENABLE_HYPER_INSTRUMENTATION
-    RecordRemoteAccess(cell.global_cell_id);
-#endif
-
     // Cache hit.
     auto it = exact_vertices_.find(cell.global_cell_id);
     if (it != exact_vertices_.end()) {
-#ifdef KAGEN_ENABLE_HYPER_INSTRUMENTATION
-        ++exact_remote_cache_hits_;
-#endif
-
         const auto lru_it = exact_lru_pos_.find(cell.global_cell_id);
 
         if (lru_it == exact_lru_pos_.end()) {
@@ -709,9 +397,6 @@ const HyperRGG2DPolicy::CachedExactCell& HyperRGG2DPolicy::ExactRemoteCell(const
     }
 
     // Cache miss.
-#ifdef KAGEN_ENABLE_HYPER_INSTRUMENTATION
-    ++exact_remote_cache_misses_;
-#endif
 
     if (exact_remote_cache_limit_ == 0) {
         throw std::logic_error("exact remote cache limit must be positive");
@@ -730,10 +415,6 @@ const HyperRGG2DPolicy::CachedExactCell& HyperRGG2DPolicy::ExactRemoteCell(const
         if (victim_it == exact_vertices_.end()) {
             throw std::logic_error("LRU cache metadata is inconsistent");
         }
-
-#ifdef KAGEN_ENABLE_HYPER_INSTRUMENTATION
-        exact_remote_live_vertices_ -= static_cast<SInt>(victim_it->second.vertices_by_x.capacity());
-#endif
 
         exact_lru_.pop_back();
         exact_lru_pos_.erase(victim);
@@ -758,80 +439,12 @@ const HyperRGG2DPolicy::CachedExactCell& HyperRGG2DPolicy::ExactRemoteCell(const
         return std::get<0>(a) < std::get<0>(b);
     });
 
-#ifdef KAGEN_ENABLE_HYPER_INSTRUMENTATION
-    const auto capacity = static_cast<SInt>(cached.vertices_by_x.capacity());
-
-    exact_remote_live_vertices_ += capacity;
-    exact_remote_peak_vertices_ = std::max(exact_remote_peak_vertices_, exact_remote_live_vertices_);
-
-    exact_remote_cached_vertices_ += static_cast<SInt>(cached.vertices_by_x.size());
-#endif
-
     return cached;
 }
 
 bool HyperRGG2DPolicy::IsLocalCell(const Cell& cell) const {
     return gen_->IsLocalChunk(cell.chunk_id);
 }
-
-#ifdef KAGEN_ENABLE_HYPER_INSTRUMENTATION
-void HyperRGG2DPolicy::RecordRemoteAccess(SInt global_cell_id) const {
-    const SInt t = ++exact_remote_access_counter_;
-
-    auto it = exact_remote_last_access_.find(global_cell_id);
-    if (it == exact_remote_last_access_.end()) {
-        exact_remote_last_access_[global_cell_id] = t;
-        return;
-    }
-
-    const SInt distance = t - it->second;
-    it->second          = t;
-
-    ++exact_remote_reuse_count_;
-    exact_remote_reuse_distance_sum_ += distance;
-    exact_remote_reuse_distance_max_ = std::max(exact_remote_reuse_distance_max_, distance);
-
-    if (distance <= 1) {
-        ++exact_remote_reuse_distance_le_1_;
-    } else if (distance <= 4) {
-        ++exact_remote_reuse_distance_le_4_;
-    } else if (distance <= 16) {
-        ++exact_remote_reuse_distance_le_16_;
-    } else {
-        ++exact_remote_reuse_distance_gt_16_;
-    }
-}
-
-void HyperRGG2DPolicy::PrintExactCacheStats() const {}
-
-void HyperRGG2DPolicy::RecordLocalExactAccess(const SInt global_cell_id) const {
-    const SInt t = ++local_exact_access_counter_;
-
-    auto it = local_exact_last_access_.find(global_cell_id);
-
-    if (it == local_exact_last_access_.end()) {
-        local_exact_last_access_[global_cell_id] = t;
-        return;
-    }
-
-    const SInt distance = t - it->second;
-    it->second          = t;
-
-    ++local_exact_reuse_count_;
-    local_exact_reuse_distance_sum_ += distance;
-    local_exact_reuse_distance_max_ = std::max(local_exact_reuse_distance_max_, distance);
-
-    if (distance <= 1) {
-        ++local_exact_reuse_distance_le_1_;
-    } else if (distance <= 4) {
-        ++local_exact_reuse_distance_le_4_;
-    } else if (distance <= 16) {
-        ++local_exact_reuse_distance_le_16_;
-    } else {
-        ++local_exact_reuse_distance_gt_16_;
-    }
-}
-#endif
 
 bool HyperRGG2DPolicy::ShouldApproximatePartialCell(const Cell& cell) const {
     //

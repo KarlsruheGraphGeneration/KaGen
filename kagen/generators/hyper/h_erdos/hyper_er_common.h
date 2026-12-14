@@ -10,7 +10,6 @@
 #include "kagen/tools/mersenne.h"
 #include "kagen/tools/rng_wrapper.h"
 
-
 #include <algorithm>
 #include <bit>
 #include <cassert>
@@ -38,12 +37,6 @@ using UInt128 = unsigned __int128;
 // complete rank vector.
 class SortedUniformOrderStatistics {
 public:
-    struct Stats {
-        std::uint64_t lookups         = 0;
-        std::uint64_t tree_nodes      = 0;
-        std::uint64_t beta_sampling_ns = 0;
-    };
-
     SortedUniformOrderStatistics(SInt count, std::uint64_t seed);
 
     long double Ascending(SInt position) const;
@@ -57,12 +50,6 @@ public:
         return count_;
     }
 
-#ifdef KAGEN_ENABLE_HYPER_INSTRUMENTATION
-    const Stats& stats() const {
-        return stats_;
-    }
-#endif
-
 private:
     void FillAscendingRecursive(
         SInt node_begin, SInt node_end, long double lower, long double upper, SInt requested_begin, SInt requested_end,
@@ -74,10 +61,6 @@ private:
 
     SInt          count_;
     std::uint64_t seed_;
-
-    // Must remain present in every build configuration so the class has
-    // the same ABI everywhere.
-    mutable Stats stats_;
 };
 
 using CountInt         = BigInteger;
@@ -132,46 +115,6 @@ inline std::uint64_t FingerprintPins(const std::vector<SInt>& pins) {
 
 long double LogBinomialApprox(SInt n, SInt k);
 
-struct LogBinomCacheStats {
-    // Map-backed Get().
-    std::uint64_t map_calls   = 0;
-    std::uint64_t map_hits    = 0;
-    std::uint64_t map_misses  = 0;
-    std::uint64_t map_inserts = 0;
-
-    // Cursor-backed GetCandidate().
-    std::uint64_t candidate_calls           = 0;
-    std::uint64_t candidate_exact_hits      = 0;
-    std::uint64_t candidate_recurrence_hits = 0;
-    std::uint64_t candidate_direct_evals    = 0;
-    std::uint64_t candidate_below_range     = 0;
-
-    std::uint64_t candidate_distance_sum          = 0;
-    std::uint64_t candidate_distance_observations = 0;
-    std::uint64_t candidate_max_distance          = 0;
-
-    std::uint64_t backward_steps = 0;
-    std::uint64_t forward_steps  = 0;
-
-#ifdef KAGEN_USE_LOGBINOM_CURSOR_CACHE
-    std::uint64_t get_exact_hits            = 0;
-    std::uint64_t get_recurrence_hits       = 0;
-    std::uint64_t get_direct_evals          = 0;
-    std::uint64_t get_distance_sum          = 0;
-    std::uint64_t get_distance_observations = 0;
-    std::uint64_t get_max_distance          = 0;
-    std::uint64_t get_forward_steps         = 0;
-    std::uint64_t get_backward_steps        = 0;
-#endif
-
-    // Across both access methods.
-    SInt min_key = std::numeric_limits<SInt>::max();
-
-    SInt max_key = 0;
-
-    std::uint64_t max_size = 0;
-};
-
 struct LogBinomCache {
     SInt fixed_k = -1;
 
@@ -196,8 +139,6 @@ struct LogBinomCache {
     SInt        get_cursor_x           = 0;
     long double get_cursor_value       = -std::numeric_limits<long double>::infinity();
 #endif
-
-    LogBinomCacheStats stats;
 
     explicit LogBinomCache(const SInt k = -1, [[maybe_unused]] const std::size_t expected_size = 4096) : fixed_k(k) {
         log_k_factorial = std::lgammal(static_cast<long double>(fixed_k) + 1.0L);
@@ -278,13 +219,7 @@ struct LogBinomCache {
     long double GetCandidate(const SInt target_x) {
         constexpr SInt kMaxRecurrenceDistance = 16;
 
-        ++stats.candidate_calls;
-
-        stats.min_key = std::min(stats.min_key, target_x);
-        stats.max_key = std::max(stats.max_key, target_x);
-
         if (target_x < fixed_k) {
-            ++stats.candidate_below_range;
             return -std::numeric_limits<long double>::infinity();
         }
 
@@ -293,46 +228,32 @@ struct LogBinomCache {
             cursor_x           = target_x;
             cursor_initialized = true;
 
-            ++stats.candidate_direct_evals;
             return cursor_value;
         }
 
         if (target_x == cursor_x) {
-            ++stats.candidate_exact_hits;
             return cursor_value;
         }
 
         const SInt distance = target_x > cursor_x ? target_x - cursor_x : cursor_x - target_x;
 
-        ++stats.candidate_distance_observations;
-
-        stats.candidate_distance_sum += static_cast<std::uint64_t>(distance);
-
-        stats.candidate_max_distance =
-            std::max<std::uint64_t>(stats.candidate_max_distance, static_cast<std::uint64_t>(distance));
-
         if (distance > kMaxRecurrenceDistance) {
             cursor_value = EvaluateDirect(target_x);
             cursor_x     = target_x;
 
-            ++stats.candidate_direct_evals;
             return cursor_value;
         }
-
-        ++stats.candidate_recurrence_hits;
 
         while (cursor_x < target_x) {
             cursor_value = StepForward(cursor_x, cursor_value);
 
             ++cursor_x;
-            ++stats.forward_steps;
         }
 
         while (cursor_x > target_x) {
             cursor_value = StepBackward(cursor_x, cursor_value);
 
             --cursor_x;
-            ++stats.backward_steps;
         }
 
         return cursor_value;
@@ -345,15 +266,9 @@ struct LogBinomCache {
     }
 
     long double Get(const SInt x, const SInt /*k*/) {
-        ++stats.map_calls;
-
-        stats.min_key = std::min(stats.min_key, x);
-        stats.max_key = std::max(stats.max_key, x);
-
 #ifdef KAGEN_USE_LOGBINOM_CURSOR_CACHE
         return GetCached(x);
 #else
-        ++stats.map_misses;
         return EvaluateDirect(x);
 #endif
     }
@@ -362,7 +277,6 @@ struct LogBinomCache {
         constexpr SInt kMaxRecurrenceDistance = 16;
 
         if (target_x < fixed_k) {
-            ++stats.map_misses;
             return -std::numeric_limits<long double>::infinity();
         }
 
@@ -371,45 +285,30 @@ struct LogBinomCache {
             get_cursor_x           = target_x;
             get_cursor_initialized = true;
 
-            ++stats.map_misses;
-            ++stats.get_direct_evals;
             return get_cursor_value;
         }
 
         if (target_x == get_cursor_x) {
-            ++stats.map_hits;
-            ++stats.get_exact_hits;
             return get_cursor_value;
         }
 
         const SInt distance = target_x > get_cursor_x ? target_x - get_cursor_x : get_cursor_x - target_x;
 
-        ++stats.get_distance_observations;
-        stats.get_distance_sum += static_cast<std::uint64_t>(distance);
-        stats.get_max_distance = std::max(stats.get_max_distance, static_cast<std::uint64_t>(distance));
-
         if (distance > kMaxRecurrenceDistance) {
             get_cursor_value = EvaluateDirect(target_x);
             get_cursor_x     = target_x;
 
-            ++stats.map_misses;
-            ++stats.get_direct_evals;
             return get_cursor_value;
         }
-
-        ++stats.map_hits;
-        ++stats.get_recurrence_hits;
 
         while (get_cursor_x < target_x) {
             get_cursor_value = StepForward(get_cursor_x, get_cursor_value);
             ++get_cursor_x;
-            ++stats.get_forward_steps;
         }
 
         while (get_cursor_x > target_x) {
             get_cursor_value = StepBackward(get_cursor_x, get_cursor_value);
             --get_cursor_x;
-            ++stats.get_backward_steps;
         }
 
         return get_cursor_value;
@@ -821,10 +720,6 @@ inline SInt ResolveMinimumCandidate(
     if (candidate_valid && predecessor_invalid) {
         return candidate;
     }
-#ifdef KAGEN_ENABLE_HYPER_INSTRUMENTATION
-    std::cerr << "Expensive minOwner[ candidate:" << candidate << " , local_begin:" << local_begin
-              << " , local_end:" << local_end;
-#endif
     /*
      * Restrict the fallback search to the unresolved side of candidate.
      */
@@ -858,10 +753,6 @@ inline SInt ResolveMinimumCandidate(
             left = mid + 1;
         }
     }
-#ifdef KAGEN_ENABLE_HYPER_INSTRUMENTATION
-    std::cerr << " , resolved:" << left
-              << " , abs(candidate-resolved):" << (candidate > left ? candidate - left : left - candidate) << "]\n";
-#endif
     return left;
 }
 
@@ -2477,87 +2368,6 @@ private:
 struct HypergraphMemoryStats {
     SInt max_pins_per_hyperedge = 0;
 };
-#ifdef KAGEN_ENABLE_HYPER_INSTRUMENTATION
-struct HGNPInstrumentation {
-    // Whole-generator phases.
-    double input_seconds      = 0.0;
-    double budget_seconds     = 0.0;
-    double planning_seconds   = 0.0;
-    double reserve_seconds    = 0.0;
-    double generation_seconds = 0.0;
-
-    // Planning subphases.
-    double boundary_seconds       = 0.0;
-    double population_seconds     = 0.0;
-    double count_sampling_seconds = 0.0;
-
-    // Generation subphases.
-    double cache_init_seconds      = 0.0;
-    double minimum_sample_seconds  = 0.0;
-    double pin_sample_seconds      = 0.0;
-    double duplicate_check_seconds = 0.0;
-    double csr_write_seconds       = 0.0;
-
-    // Work counters.
-    std::uint64_t active_sizes     = 0;
-    std::uint64_t zero_count_sizes = 0;
-    std::uint64_t planned_edges    = 0;
-    std::uint64_t planned_pins     = 0;
-
-    std::uint64_t generated_edges   = 0;
-    std::uint64_t generated_pins    = 0;
-    std::uint64_t attempts          = 0;
-    std::uint64_t duplicate_rejects = 0;
-
-    // Minimum sampler and cache behavior.
-    std::uint64_t minimum_samples      = 0;
-    std::uint64_t minimum_search_steps = 0;
-    std::uint64_t minimum_cache_gets   = 0;
-
-    // Map-backed LogBinomCache::Get().
-    std::uint64_t cache_map_calls   = 0;
-    std::uint64_t cache_map_hits    = 0;
-    std::uint64_t cache_map_misses  = 0;
-    std::uint64_t cache_map_inserts = 0;
-
-    // Cursor-backed LogBinomCache::GetCandidate().
-    std::uint64_t cache_candidate_calls                 = 0;
-    std::uint64_t cache_candidate_exact_hits            = 0;
-    std::uint64_t cache_candidate_recurrence_hits       = 0;
-    std::uint64_t cache_candidate_direct_evals          = 0;
-    std::uint64_t cache_candidate_below_range           = 0;
-    std::uint64_t cache_candidate_distance_sum          = 0;
-    std::uint64_t cache_candidate_max_distance          = 0;
-    std::uint64_t cache_candidate_distance_observations = 0;
-
-    std::uint64_t cache_backward_steps = 0;
-    std::uint64_t cache_forward_steps  = 0;
-
-    std::uint64_t cache_max_size = 0;
-
-    SInt cache_min_key = std::numeric_limits<SInt>::max();
-    SInt cache_max_key = 0;
-
-    // Important rank-local maxima.
-    std::uint64_t max_local_edges_for_size  = 0;
-    std::uint64_t max_cache_initial_reserve = 0;
-};
-class ScopedMPITimer {
-public:
-    explicit ScopedMPITimer(double& accumulator) : accumulator_(accumulator), start_(MPI_Wtime()) {}
-
-    ScopedMPITimer(const ScopedMPITimer&)            = delete;
-    ScopedMPITimer& operator=(const ScopedMPITimer&) = delete;
-
-    ~ScopedMPITimer() {
-        accumulator_ += MPI_Wtime() - start_;
-    }
-
-private:
-    double& accumulator_;
-    double  start_;
-};
-#endif
 
 struct FixedCountLocalRange {
     SInt min_begin = 0;
@@ -2588,10 +2398,6 @@ public:
         const PGeneratorConfig& config, SInt partition_id, SInt num_partitions, RNGWrapper<>& rng, Mersenne& mersenne,
         Hypergraph& graph, HypergraphMemoryStats& memory_stats, FloydScratchSet& floyd_scratch,
         ErdosHypergraphDebugLogger* debug_logger, SInt* next_debug_hyperedge_id
-#ifdef KAGEN_ENABLE_HYPER_INSTRUMENTATION
-        ,
-        HGNPInstrumentation* instrumentation
-#endif
     );
 
     FixedCountLocalRange PrepareLocalRange(SInt hyperedge_size, SInt global_m);
@@ -2652,9 +2458,6 @@ private:
     FloydScratchSet&            floyd_scratch_;
     ErdosHypergraphDebugLogger* debug_logger_            = nullptr;
     SInt*                       next_debug_hyperedge_id_ = nullptr;
-#ifdef KAGEN_ENABLE_HYPER_INSTRUMENTATION
-    HGNPInstrumentation* instrumentation_;
-#endif
     std::size_t log_binom_cache_reserve_hint_ = 4096;
 };
 

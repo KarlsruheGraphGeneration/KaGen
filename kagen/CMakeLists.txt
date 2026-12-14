@@ -22,18 +22,6 @@ if (NOT MKL_FOUND)
 endif ()
 
 option(
-    KAGEN_ENABLE_HYPER_INSTRUMENTATION
-    "Enable hypergraph generator instrumentation"
-    OFF
-)
-
-option(
-    KAGEN_ENABLE_HIERARCHICAL_CELLS
-    "Enable hierarchical traversal of geometric cells"
-    OFF
-)
-
-option(
     KAGEN_ENABLE_PEAK_RSS
     "Report the peak resident set size (max/avg over PEs) after in-memory generation"
     OFF
@@ -54,9 +42,7 @@ target_compile_definitions(KaGen
         $<$<BOOL:${KAGEN_ENABLE_PEAK_RSS}>:KAGEN_ENABLE_PEAK_RSS>
 
     PUBLIC
-        $<$<BOOL:${KAGEN_ENABLE_HYPER_INSTRUMENTATION}>:KAGEN_ENABLE_HYPER_INSTRUMENTATION>
         $<$<BOOL:${KAGEN_USE_LOGBINOM_CURSOR_CACHE}>:KAGEN_USE_LOGBINOM_CURSOR_CACHE>
-        $<$<BOOL:${KAGEN_ENABLE_HIERARCHICAL_CELLS}>:KAGEN_ENABLE_HIERARCHICAL_CELLS>
 )
 target_compile_features(KaGen PRIVATE cxx_std_17)
 target_link_libraries(KaGen PUBLIC ${KAGEN_LINK_LIBRARIES})

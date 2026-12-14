@@ -75,10 +75,6 @@ private:
         return (k_idx * NumLayers()) + layer;
     }
 
-#ifdef KAGEN_ENABLE_HYPER_INSTRUMENTATION
-    void AccumulateLogBinomStats(const LogBinomCacheStats& stats);
-#endif
-
     // Position i is zero-based and ordered by decreasing prestige.
     //
     // Rank positions are ordered by decreasing prestige. The underlying
@@ -132,15 +128,6 @@ private:
     long double                           LogSizeWeight(SInt k) const;
     std::unordered_map<SInt, long double> log_edge_scaling_by_size_;
 
-#ifdef KAGEN_ENABLE_HYPER_INSTRUMENTATION
-
-    LogBinomCacheStats    log_binom_stats_;
-    mutable std::uint64_t rank_value_calls_        = 0;
-    std::uint64_t         model_initialization_ns_ = 0;
-    std::uint64_t         layer_initialization_ns_ = 0;
-    std::uint64_t         rank_initialization_ns_  = 0;
-    std::uint64_t         edge_generation_ns_      = 0;
-#endif
     // #### Paper-accurate implementation ####
 
     struct PythonReferenceRanks {

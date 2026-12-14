@@ -52,8 +52,6 @@ public:
 
     void GenerateCSR() final;
 
-    void FinalizeCSR(MPI_Comm comm) final;
-
 private:
     SInt                      SampleExactEdgeCountNative(SInt population, double probability, SInt seed);
     SInt                      SampleExactEdgeCountHuge(const CountInt& exact_population, double probability, SInt seed);
@@ -104,9 +102,6 @@ private:
     HypergraphMemoryStats memory_stats_;
     FloydScratchSet       floyd_scratch_;
 
-#ifdef KAGEN_ENABLE_HYPER_INSTRUMENTATION
-    mutable HGNPInstrumentation instrumentation_;
-#endif
     RNGWrapper<>                   rng_;
     Mersenne                       mersenne_;
     ProbabilityMode                probs_type_ = ProbabilityMode::GlobalProbability;

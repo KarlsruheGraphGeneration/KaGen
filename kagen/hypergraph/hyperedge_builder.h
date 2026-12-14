@@ -36,9 +36,7 @@ public:
 
         const auto timer_start_total = config_.debug ? Clock::now() : Clock::time_point{};
 
-        bool has_hierarchical_inside = false;
-
-        const auto radius = CollectCandidateCells(center, has_hierarchical_inside);
+        const auto radius = CollectCandidateCells(center);
 
         BuildStats stats;
 
@@ -57,10 +55,8 @@ public:
             }
         }
 
-        const bool approximation_allowed = has_inside_cell || has_hierarchical_inside;
-
         for (std::size_t i = 0; i < cells_.size(); ++i) {
-            ProcessCell(center, radius, cells_[i], relations[i], approximation_allowed, stats);
+            ProcessCell(center, radius, cells_[i], relations[i], has_inside_cell, stats);
         }
 
         FinalizePinsAndRanges();
@@ -268,20 +264,14 @@ private:
             stats.partial_estimated_size);
     }
 
-    Double CollectCandidateCells(const Center& center, bool& has_hierarchical_inside) {
+    Double CollectCandidateCells(const Center& center) {
         geometry_.AddCenter(center, pins_);
 
         const auto radius = geometry_.Radius(center);
 
         geometry_.AddReplicatedInnerVertices(center, radius, pins_);
 
-#ifdef KAGEN_ENABLE_HIERARCHICAL_CELLS
-        has_hierarchical_inside = geometry_.HierarchicalCandidateCells(center, radius, cells_, ranges_);
-#else
-        has_hierarchical_inside = false;
-
         geometry_.CandidateCells(center, radius, cells_);
-#endif
 
         return radius;
     }

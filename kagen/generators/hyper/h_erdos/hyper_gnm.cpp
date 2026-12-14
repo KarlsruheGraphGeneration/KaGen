@@ -246,93 +246,6 @@ void HyperGNM::GenerateDeterministicGeometricSizeCounts(
     }
 }
 
-void HyperGNM::FinalizeCSR([[maybe_unused]] MPI_Comm comm) {
-#ifdef KAGEN_ENABLE_HYPER_INSTRUMENTATION
-    auto reduce_sum_u64 = [&](const std::uint64_t local) {
-        std::uint64_t global = 0;
-
-        MPI_Reduce(&local, &global, 1, MPI_UINT64_T, MPI_SUM, 0, comm);
-
-        return global;
-    };
-
-    auto reduce_max_u64 = [&](const std::uint64_t local) {
-        std::uint64_t global = 0;
-
-        MPI_Reduce(&local, &global, 1, MPI_UINT64_T, MPI_MAX, 0, comm);
-
-        return global;
-    };
-
-    const std::uint64_t map_calls = reduce_sum_u64(instrumentation_.cache_map_calls);
-
-    const std::uint64_t map_hits = reduce_sum_u64(instrumentation_.cache_map_hits);
-
-    const std::uint64_t map_misses = reduce_sum_u64(instrumentation_.cache_map_misses);
-
-    const std::uint64_t map_inserts = reduce_sum_u64(instrumentation_.cache_map_inserts);
-
-    const std::uint64_t candidate_calls = reduce_sum_u64(instrumentation_.cache_candidate_calls);
-
-    const std::uint64_t candidate_exact_hits = reduce_sum_u64(instrumentation_.cache_candidate_exact_hits);
-
-    const std::uint64_t candidate_recurrence_hits = reduce_sum_u64(instrumentation_.cache_candidate_recurrence_hits);
-
-    const std::uint64_t candidate_direct_evals = reduce_sum_u64(instrumentation_.cache_candidate_direct_evals);
-
-    const std::uint64_t candidate_distance_sum = reduce_sum_u64(instrumentation_.cache_candidate_distance_sum);
-
-    const std::uint64_t candidate_distance_observations =
-        reduce_sum_u64(instrumentation_.cache_candidate_distance_observations);
-
-    const std::uint64_t candidate_max_distance = reduce_max_u64(instrumentation_.cache_candidate_max_distance);
-
-    const std::uint64_t max_size = reduce_max_u64(instrumentation_.cache_max_size);
-
-    const std::uint64_t max_capacity = reduce_max_u64(instrumentation_.max_cache_initial_reserve);
-
-    const std::uint64_t candidate_below_range = reduce_sum_u64(instrumentation_.cache_candidate_below_range);
-
-    const std::uint64_t backward_steps = reduce_sum_u64(instrumentation_.cache_backward_steps);
-
-    const std::uint64_t forward_steps = reduce_sum_u64(instrumentation_.cache_forward_steps);
-
-    const std::uint64_t recurrence_steps = forward_steps + backward_steps;
-
-    if (rank_ != 0) {
-        return;
-    }
-
-    const auto ratio = [](const std::uint64_t numerator, const std::uint64_t denominator) {
-        return denominator > 0 ? static_cast<double>(numerator) / static_cast<double>(denominator) : 0.0;
-    };
-
-    std::cout << "\nHGNM LogBinomCache statistics:\n"
-              << "  Map calls:                 " << map_calls << '\n'
-              << "  Map hits:                  " << map_hits << '\n'
-              << "  Map misses:                " << map_misses << '\n'
-              << "  Map hit rate:              " << ratio(map_hits, map_calls) << '\n'
-              << "  Map inserts:               " << map_inserts << '\n'
-              << "  Candidate calls:           " << candidate_calls << '\n'
-              << "  Candidate exact hits:      " << candidate_exact_hits << '\n'
-              << "  Candidate recurrence hits: " << candidate_recurrence_hits << '\n'
-              << "  Candidate direct evals:    " << candidate_direct_evals << '\n'
-              << "  Candidate direct rate:     " << ratio(candidate_direct_evals, candidate_calls) << '\n'
-              << "  Average candidate distance:" << ratio(candidate_distance_sum, candidate_distance_observations)
-              << '\n'
-              << "  Maximum candidate distance:" << candidate_max_distance << '\n'
-              << "  Maximum live entries:      " << max_size << '\n'
-              << "  Maximum requested capacity:" << max_capacity << '\n'
-              << "  Candidate below range:     " << candidate_below_range << '\n'
-
-              << "  Forward recurrence steps:  " << forward_steps << '\n'
-
-              << "  Backward recurrence steps: " << backward_steps << '\n'
-              << "  Steps per recurrence hit:  " << ratio(recurrence_steps, candidate_recurrence_hits) << '\n';
-
-#endif
-}
-
 void HyperGNM::ValidateExactSparseDensity(
     SInt hyperedge_size, SInt local_min_begin, SInt local_min_end, SInt local_m) const {
     const CountInt local_population = MinRangeMassExact(local_min_begin, local_min_end, config_.n, hyperedge_size);
@@ -448,10 +361,6 @@ HyperGNM::PrepareLocalGenerationRange(const SInt hyperedge_size, const SInt m_k,
         ExactFixedCountHyperedgeGenerator exact_generator(
             config_, partition_id, config_.k, rng_, mersenne_, hypergraph_, memory_stats_, floyd_scratch_,
             debug_logger_ ? &*debug_logger_ : nullptr, &next_debug_hyperedge_id_
-#ifdef KAGEN_ENABLE_HYPER_INSTRUMENTATION
-            ,
-            &instrumentation_
-#endif
         );
 
         const FixedCountLocalRange exact_range = exact_generator.PrepareLocalRange(hyperedge_size, m_k);
@@ -488,10 +397,6 @@ void HyperGNM::GenerateHyperedgesOfSize(
         ExactFixedCountHyperedgeGenerator exact_generator(
             config_, partition_id, config_.k, rng_, mersenne_, hypergraph_, memory_stats_, floyd_scratch_,
             debug_logger_ ? &*debug_logger_ : nullptr, &next_debug_hyperedge_id_
-#ifdef KAGEN_ENABLE_HYPER_INSTRUMENTATION
-            ,
-            &instrumentation_
-#endif
         );
 
         exact_generator.Generate(
@@ -507,10 +412,6 @@ void HyperGNM::GenerateHyperedgesOfSize(
     const std::size_t cache_size = ComputeLogBinomCacheSize(data.local_m, data.min_begin, data.min_end);
 
     LogBinomCache log_binom_cache(hyperedge_size, cache_size);
-#ifdef KAGEN_ENABLE_HYPER_INSTRUMENTATION
-    instrumentation_.max_cache_initial_reserve =
-        std::max<std::uint64_t>(instrumentation_.max_cache_initial_reserve, cache_size);
-#endif
     log_binom_cache.InitializeRange(config_.n, data.min_begin, data.min_end);
 
     SInt edge_seed = EdgeSeed(hyperedge_size);
@@ -518,8 +419,6 @@ void HyperGNM::GenerateHyperedgesOfSize(
     mersenne_.RandomInit(edge_seed);
 
     GenerateSampledHyperedges(hyperedge_size, data.min_begin, data.min_end, data.local_m, edge_seed, log_binom_cache);
-
-    AccumulateCacheStats(log_binom_cache, cache_size);
 }
 
 SInt HyperGNM::ApproximateLocalHyperedgeCount(const SInt hyperedge_size, const SInt m_k, const SInt partition_id) {
@@ -534,8 +433,6 @@ SInt HyperGNM::ApproximateLocalHyperedgeCount(const SInt hyperedge_size, const S
     const SInt result = ApproximateLocalHyperedgeCountRecursive(
         hyperedge_size, 0, config_.k, partition_id, 1.0L, m_k, 0, log_binom_cache);
 
-    AccumulateCacheStats(log_binom_cache, cache_size);
-
     return result;
 }
 
@@ -546,50 +443,6 @@ SInt HyperGNM::RankSplitSeed(SInt hyperedge_size, SInt rank_begin, SInt rank_end
         + (static_cast<unsigned long long>(rank_begin) * kRankSeedMultiplier)
         + (static_cast<unsigned long long>(rank_end) * kEdgeRankSeedMultiplier)
         + static_cast<unsigned long long>(level));
-}
-
-void HyperGNM::AccumulateCacheStats(
-    [[maybe_unused]] const LogBinomCache& cache, [[maybe_unused]] const std::size_t requested_capacity) {
-#ifdef KAGEN_ENABLE_HYPER_INSTRUMENTATION
-    const LogBinomCacheStats& stats = cache.stats;
-
-    instrumentation_.cache_map_calls += stats.map_calls;
-    instrumentation_.cache_map_hits += stats.map_hits;
-    instrumentation_.cache_map_misses += stats.map_misses;
-    instrumentation_.cache_map_inserts += stats.map_inserts;
-
-    instrumentation_.cache_candidate_calls += stats.candidate_calls;
-
-    instrumentation_.cache_candidate_exact_hits += stats.candidate_exact_hits;
-
-    instrumentation_.cache_candidate_recurrence_hits += stats.candidate_recurrence_hits;
-
-    instrumentation_.cache_candidate_direct_evals += stats.candidate_direct_evals;
-
-    instrumentation_.cache_candidate_below_range += stats.candidate_below_range;
-
-    instrumentation_.cache_candidate_distance_sum += stats.candidate_distance_sum;
-
-    instrumentation_.cache_candidate_distance_observations += stats.candidate_distance_observations;
-
-    instrumentation_.cache_candidate_max_distance =
-        std::max(instrumentation_.cache_candidate_max_distance, stats.candidate_max_distance);
-
-    instrumentation_.cache_backward_steps += stats.backward_steps;
-
-    instrumentation_.cache_forward_steps += stats.forward_steps;
-
-    instrumentation_.cache_max_size = std::max(instrumentation_.cache_max_size, stats.max_size);
-
-    instrumentation_.max_cache_initial_reserve =
-        std::max<std::uint64_t>(instrumentation_.max_cache_initial_reserve, requested_capacity);
-
-    if (stats.map_calls + stats.candidate_calls > 0) {
-        instrumentation_.cache_min_key = std::min(instrumentation_.cache_min_key, stats.min_key);
-
-        instrumentation_.cache_max_key = std::max(instrumentation_.cache_max_key, stats.max_key);
-    }
-#endif
 }
 
 SInt HyperGNM::ApproximateLocalHyperedgeCountRecursive(

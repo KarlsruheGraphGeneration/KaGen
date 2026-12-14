@@ -38,7 +38,6 @@ public:
 
 protected:
     void GenerateCSR() final;
-    void FinalizeCSR(MPI_Comm comm) final;
 
 private:
     void GenerateHyperedgesFromPlan(const std::vector<HGNMSizePlan>& plan);
@@ -83,16 +82,11 @@ private:
     void GenerateBoltzmannPinBudgetSizeCounts(
         SInt lower_bound, SInt upper_bound, SInt pin_budget, std::unordered_map<SInt, SInt>& size_counts);
 
-    void AccumulateCacheStats(const LogBinomCache& cache, std::size_t requested_capacity);
-
     const PGeneratorConfig& config_;
     PEID                    rank_;
     PEID                    size_;
     HypergraphMemoryStats   memory_stats_;
     FloydScratchSet         floyd_scratch_;
-#ifdef KAGEN_ENABLE_HYPER_INSTRUMENTATION
-    mutable HGNPInstrumentation instrumentation_;
-#endif
 
     RNGWrapper<>                              rng_;
     Mersenne                                  mersenne_;
