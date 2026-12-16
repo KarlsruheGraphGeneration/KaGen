@@ -103,3 +103,7 @@ kagen_add_test(test_rmat_distribution
 kagen_add_test(test_rmat_scramble
         FILES rmat/rmat_scramble_test.cpp
         CORES 1 2 3 4)
+
+kagen_add_test(test_streaming
+        FILES streaming/streaming_test.cpp
+        CORES 1 2 4)
