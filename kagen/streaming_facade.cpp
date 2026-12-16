@@ -6,8 +6,10 @@
 
 #include <mpi.h>
 
+#include <algorithm>
 #include <cassert>
 #include <iomanip>
+#include <iterator>
 #include <numeric>
 
 namespace kagen {
@@ -44,14 +46,14 @@ VertexRange StreamingGenerator::EstimateVertexRange(PEID pe) const {
 }
 
 void StreamingGenerator::Initialize() {
-
-    nonlocal_edges_.clear();
-    nonlocal_edges_.resize(streaming_chunks_per_pe_);
-
-    my_vertex_ranges_.clear();
-    my_vertex_ranges_.resize(streaming_chunks_per_pe_);
-
+    // Later calls only restart the stream: Next() leaves the nonlocal edges and vertex ranges intact.
     if (!initialized_) {
+        nonlocal_edges_.clear();
+        nonlocal_edges_.resize(streaming_chunks_per_pe_);
+
+        my_vertex_ranges_.clear();
+        my_vertex_ranges_.resize(streaming_chunks_per_pe_);
+
         if (rank_ == ROOT && !config_.quiet) {
             std::cout << "Initializaing " << std::flush;
         }
@@ -125,6 +127,11 @@ void StreamingGenerator::Initialize() {
         }
 
         ExchangeNonlocalEdges();
+
+        for (Edgelist& edges: nonlocal_edges_) {
+            std::sort(edges.begin(), edges.end());
+            edges.erase(std::unique(edges.begin(), edges.end()), edges.end());
+        }
     }
 
     next_streaming_chunk_ = 0;
@@ -242,17 +249,18 @@ StreamedGraph StreamingGenerator::Next() {
     StreamedGraph sgraph = {
         .vertex_range    = my_vertex_ranges_[next_streaming_chunk_],
         .primary_edges   = std::move(graph.edges),
-        .secondary_edges = (size_ == 1)
-            ? std::vector<std::pair<SInt, SInt>>{} // no non-local edges if only one PE
-            : std::move(nonlocal_edges_[next_streaming_chunk_]),
+        .secondary_edges = {},
     };
 
     if (!std::is_sorted(sgraph.primary_edges.begin(), sgraph.primary_edges.end())) {
         std::sort(sgraph.primary_edges.begin(), sgraph.primary_edges.end());
     }
-    if (!std::is_sorted(sgraph.secondary_edges.begin(), sgraph.secondary_edges.end())) {
-        std::sort(sgraph.secondary_edges.begin(), sgraph.secondary_edges.end());
-    }
+    // Edges between chunks of the same PE are also nonlocal edges, i.e., there can be some even on a single PE.
+    // Skip edges that were found by both chunks, and keep the nonlocal edges for the next pass.
+    const Edgelist& nonlocal_edges = nonlocal_edges_[next_streaming_chunk_];
+    std::set_difference(
+        nonlocal_edges.begin(), nonlocal_edges.end(), sgraph.primary_edges.begin(), sgraph.primary_edges.end(),
+        std::back_inserter(sgraph.secondary_edges));
 
     ++next_streaming_chunk_;
 
